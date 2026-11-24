@@ -13,15 +13,22 @@
  *  components/avatar.tsx's Avatar/InitialsAvatar, just re-exported here
  *  rather than duplicated a third time, since this component's `imageUrl`+
  *  `size`-number API is already load-bearing across Social Media. */
+import { useState } from "react";
 import { avatarColors, initialsFrom } from "../avatar";
 
 export function Avatar({ name, imageUrl, size = 36 }: { name: string; imageUrl?: string | null; size?: number }) {
-  if (imageUrl) {
+  // A WhatsApp/social CDN avatar URL can go dead after being stored (expired
+  // signed link, contact changed their picture) -- without this, a broken
+  // <img> just renders the browser's broken-image icon instead of the
+  // initials fallback this component promises whenever there's no image.
+  const [failed, setFailed] = useState(false);
+  if (imageUrl && !failed) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
         src={imageUrl}
         alt=""
+        onError={() => setFailed(true)}
         style={{ height: size, width: size }}
         className="shrink-0 rounded-full object-cover ring-1 ring-[var(--line)]"
       />

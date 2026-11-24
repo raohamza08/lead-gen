@@ -242,6 +242,27 @@ export class WhatsAppQrSessionManagerService implements OnModuleInit {
     return pn ? pn.split("@")[0] : remoteJid;
   }
 
+  /** Same LID<->PN resolution as resolveContactJid above, but returns the
+   *  full real JID (with its @s.whatsapp.net domain intact) instead of bare
+   *  digits -- needed by both getProfilePictureUrl and the history-sync name
+   *  lookup below, which both require a complete JID to work against,
+   *  unlike contactNumber's digits-only shape. Falls back to the original
+   *  (possibly-@lid) remoteJid when resolution isn't available, same as
+   *  resolveContactJid. */
+  private async resolveRealJid(accountId: string, remoteJid: string): Promise<string> {
+    if (!remoteJid.endsWith("@lid")) return remoteJid;
+    const sock = this.sockets.get(accountId);
+    const lid = remoteJid.split("@")[0];
+    const pn = await sock?.signalRepository.lidMapping.getPNForLID(lid).catch(() => null);
+    return pn || remoteJid;
+  }
+
+  /** `jid` must already be the resolved real JID (resolveRealJid), not a
+   *  raw possibly-@lid remoteJid -- WhatsApp's profile-picture endpoint is
+   *  tied to the phone-number identity and silently returns nothing for a
+   *  LID, which is why most avatars were missing: LID contacts are the
+   *  common case (see resolveContactJid's own docblock), and this used to
+   *  be called with the unresolved remoteJid directly. */
   private async getProfilePictureUrl(accountId: string, jid: string): Promise<string | undefined> {
     const cacheKey = `avatar:${accountId}:${jid}`;
     const cached = this.lookupCache.get(cacheKey);
@@ -431,6 +452,16 @@ export class WhatsAppQrSessionManagerService implements OnModuleInit {
 
     const isGroup = remoteJid.endsWith("@g.us");
     const contactNumber = await this.resolveContactJid(accountId, remoteJid);
+    // chats/contacts in messaging-history.set's nameByJid are keyed by the
+    // real phone-number JID, never by a LID (Part: WhatsApp naming fix --
+    // "naming issue still there" after the 2026-10-26 fix, which resolved
+    // contactNumber/externalConversationId but left this lookup still
+    // keyed on the raw remoteJid). For a LID contact that lookup always
+    // missed, so these conversations got no name from history sync at all
+    // and were left to whatever message.pushName supplied live (often
+    // blank/masked under LID privacy). Resolving to the real JID first
+    // lets the lookup actually hit.
+    const realJid = isGroup ? remoteJid : await this.resolveRealJid(accountId, remoteJid);
     // For a group, the "contact" is the group itself -- its subject (Part:
     // WhatsApp Team Inbox group support, 2026-10-26, explicit user request
     // -- "the groups are not coming up on whatsapp"). History-sync's
@@ -440,7 +471,7 @@ export class WhatsAppQrSessionManagerService implements OnModuleInit {
     // getProfilePictureUrl below.
     const contactName = isGroup
       ? opts.nameByJid?.get(remoteJid) || (await this.getGroupSubject(accountId, remoteJid))
-      : opts.contactName || opts.nameByJid?.get(remoteJid) || undefined;
+      : opts.contactName || opts.nameByJid?.get(realJid) || opts.nameByJid?.get(remoteJid) || undefined;
     // Who within the group actually sent this (inbound only -- message.key.
     // participant is only ever present on a group message). Visible to
     // everyone, unlike the outbound team-member attribution below -- see
@@ -528,7 +559,7 @@ export class WhatsAppQrSessionManagerService implements OnModuleInit {
     // resolvable (needed so a later reply targets the right network) --
     // strip it just for the human-facing username fallback.
     const displayNumber = contactNumber.replace(/@lid$/, "");
-    const contactProfileImageUrl = await this.getProfilePictureUrl(accountId, remoteJid);
+    const contactProfileImageUrl = await this.getProfilePictureUrl(accountId, realJid);
     await this.ingest.persistMessage(account, {
       externalConversationId: contactNumber,
       contactExternalId: contactNumber,
