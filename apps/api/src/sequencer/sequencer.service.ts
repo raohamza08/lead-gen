@@ -174,9 +174,18 @@ export class SequencerService implements OnModuleInit, OnModuleDestroy {
 
   /** LinkedIn task + copy draft, created in lockstep with Email #1 (Part C7).
    *  The actual send stays a human action (ToS/ban risk) — this only removes
-   *  the blank-page problem for the person sending it. */
+   *  the blank-page problem for the person sending it.
+   *
+   *  Skipped entirely for a lead attached to a Campaign (Part: campaign
+   *  email-only scope, 2026-11-25) — a Campaign's whole point is running a
+   *  pure email sequence (search the company, send the sequence), not also
+   *  opening a parallel LinkedIn track nobody running that campaign asked
+   *  for. A lead with no campaignId (created before Campaigns existed, or
+   *  via some other path) keeps the old behaviour unchanged. */
   private async setUpLinkedin(leadId: string) {
     const lead = await this.prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+    if (lead.campaignId) return;
+
     const existingActivity = await this.prisma.linkedinActivity.findFirst({ where: { leadId } });
     if (!existingActivity) {
       await this.prisma.linkedinActivity.create({ data: { leadId, status: "NOT_STARTED" } });

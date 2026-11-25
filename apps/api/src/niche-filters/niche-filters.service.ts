@@ -168,6 +168,15 @@ export class NicheFiltersService implements OnModuleInit {
     // unconstrained, same as before this change existed.
     const campaign = await this.prisma.campaign.findFirst({ where: { orgId, filterId: filter.id, status: "ACTIVE" } });
     let effectiveDailyTarget = filter.dailyTarget;
+    // Campaign-fed runs are scoped to email-only research (Part: campaign
+    // email-only scope, 2026-11-25) — website_audit and buyer_intelligence
+    // dig up a website critique and a decision-maker/LinkedIn profile that a
+    // pure email sequence has no use for; company_intelligence (the actual
+    // "research this business" step the email drafts read) stays on. This
+    // overrides only the copy of `filter` sent to this one run — the stored
+    // NicheFilter row and its own disabledAgents setting (used when the
+    // filter isn't feeding a campaign) are never mutated.
+    let effectiveDisabledAgents = filter.disabledAgents;
     if (campaign) {
       const leadCount = await this.prisma.lead.count({ where: { campaignId: campaign.id } });
       const headroom = campaign.targetLeads - leadCount;
@@ -177,6 +186,9 @@ export class NicheFiltersService implements OnModuleInit {
         );
       }
       effectiveDailyTarget = Math.min(filter.dailyTarget, headroom);
+      effectiveDisabledAgents = Array.from(
+        new Set([...filter.disabledAgents, "website_audit", "buyer_intelligence"]),
+      );
     }
 
     const run = await this.prisma.extractionRun.create({
@@ -187,13 +199,13 @@ export class NicheFiltersService implements OnModuleInit {
     // Without it the worker only has raw enum tokens like MANUAL_WORKFLOWS,
     // which the model can't act on. `filter` is still sent so the worker
     // keeps the structured values it needs (orgId, dailyTarget, id) — with
-    // dailyTarget overridden to the campaign-aware cap above, never
-    // mutating the stored NicheFilter row itself.
+    // dailyTarget/disabledAgents overridden to the campaign-aware values
+    // above, never mutating the stored NicheFilter row itself.
     await this.agentDispatch.add({
       kind: "extraction_run",
       runId: run.id,
       orgId,
-      filter: { ...filter, dailyTarget: effectiveDailyTarget },
+      filter: { ...filter, dailyTarget: effectiveDailyTarget, disabledAgents: effectiveDisabledAgents },
       searchBrief: buildSearchBrief(filter),
     });
     // The queue retries transient dispatch failures on its own (Part:
