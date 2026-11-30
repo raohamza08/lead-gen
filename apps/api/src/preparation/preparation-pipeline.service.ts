@@ -60,6 +60,25 @@ export class PreparationPipelineService {
     if (!lead) return;
 
     const byAgent = new Map(executions.map((e) => [e.agent, e]));
+
+    // "enrich" (the manual_lead_enrichment pipeline) is only ever dispatched
+    // once, at creation, for a lead added through the manual-lead form or a
+    // CSV import (see LeadsService.dispatchEnrichment's two call sites) --
+    // every other lead-creation path (campaign/bulk imports, direct API
+    // creation, Lead Room promotion) never sends it at all, so no
+    // AgentExecution row for it will EVER exist on those leads. Requiring
+    // it unconditionally here meant such leads' step-1 draft could never
+    // satisfy required.every(...SUCCEEDED) below -- confirmed live,
+    // 2026-11-27: 219 real step-1 drafts (oldest from 2026-09-23) sitting
+    // at QUEUED forever, never released into the sending queue, zero of
+    // which had an AgentExecution row for "enrich" at all. Its complete
+    // absence (not PENDING, not FAILED -- genuinely never created) is what
+    // distinguishes "not applicable to this lead" from "still running" --
+    // a lead that DOES get it dispatched already has a row by the time
+    // this runs (dispatch happens synchronously at creation, well before
+    // company_intelligence/email_draft can finish and trigger this).
+    const required1 = byAgent.has("enrich") ? required : required.filter((agent) => agent !== "enrich");
+
     const statusFor = (agent: string): AgentExecutionStatus | undefined => {
       const row = byAgent.get(agent);
       if (!row) return undefined;
@@ -68,10 +87,10 @@ export class PreparationPipelineService {
       return payloadStep === step ? row.status : undefined;
     };
 
-    const terminalFailure = required.some((agent) => statusFor(agent) === AgentExecutionStatus.FAILED_TERMINAL);
+    const terminalFailure = required1.some((agent) => statusFor(agent) === AgentExecutionStatus.FAILED_TERMINAL);
     const allSucceeded =
       (step !== 1 || lead.verifiedEmail) &&
-      required.every((agent) => statusFor(agent) === AgentExecutionStatus.SUCCEEDED);
+      required1.every((agent) => statusFor(agent) === AgentExecutionStatus.SUCCEEDED);
 
     const status: PreparationStatus = allSucceeded ? "COMPLETE" : terminalFailure ? "FAILED" : "IN_PROGRESS";
 
