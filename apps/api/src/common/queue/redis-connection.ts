@@ -156,6 +156,12 @@ export const QUEUE_NAMES = {
   // Pure DB read, no Upwork API calls, so this can run frequently without
   // any rate-limit/budget concern (unlike the sync queues above).
   UPWORK_ROOM_PENDING_REMINDER: "upwork-room-pending-reminder",
+  // Hourly pull of every new Upwork marketplace job posting, across all
+  // categories (Part: Job Market Analytics, 2026-12-01, explicit user
+  // request) -- see market-jobs-sync.worker.ts. Distinct from every
+  // UPWORK_*_SYNC queue above: this isn't scoped to one connection's own
+  // proposals/invites/rooms, it's the whole public marketplace.
+  UPWORK_MARKET_JOBS_SYNC: "upwork-market-jobs-sync",
   // Retries a DISCONNECTED (not LOGGED_OUT -- that needs a human to re-scan
   // a QR) WhatsAppQrSession's Baileys socket with a short fixed cooldown
   // (Part: WhatsApp Team Inbox, 2026-10-26) -- same shape as

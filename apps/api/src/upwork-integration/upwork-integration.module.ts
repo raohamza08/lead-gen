@@ -25,6 +25,7 @@ import { UpworkClientProposalsModule } from "./client-proposals/client-proposals
 import { UpworkSubmitProposalModule } from "./submit-proposal/submit-proposal.module";
 import { UpworkAgencyOverviewModule } from "./agency-overview/agency-overview.module";
 import { UpworkAgencyToolsModule } from "./agency-tools/agency-tools.module";
+import { MarketJobsAnalyticsModule } from "./market-jobs-analytics/market-jobs-analytics.module";
 
 /**
  * The real Upwork API OAuth integration (Part: Upwork API integration,
@@ -114,6 +115,7 @@ import { UpworkAgencyToolsModule } from "./agency-tools/agency-tools.module";
     UpworkSubmitProposalModule,
     UpworkAgencyOverviewModule,
     UpworkAgencyToolsModule,
+    MarketJobsAnalyticsModule,
   ],
 })
 export class UpworkIntegrationModule {}

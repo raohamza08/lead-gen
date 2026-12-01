@@ -242,6 +242,7 @@ model Organization {
   upworkFreelancerProfiles      UpworkFreelancerProfile[]
   upworkDiscoveredJobs          UpworkDiscoveredJob[]
   upworkInviteProposalDrafts    UpworkInviteProposalDraft[]
+  upworkMarketJobPostings       UpworkMarketJobPosting[]
 
   @@map("organizations")
 }
@@ -3641,6 +3642,90 @@ model UpworkDiscoveredJob {
   @@unique([orgId, jobUrl])
   @@index([orgId, discoveredAt])
   @@map("upwork_discovered_jobs")
+}
+
+/// Every new Upwork marketplace job posting, captured continuously for
+/// historical trend analysis (Part: Job Market Analytics, 2026-12-01,
+/// explicit user request — store "sab k sab details" for every new job
+/// posted on Upwork, across ALL categories, so a dashboard can analyze
+/// which week/month/niche sees the most postings, which skills are in
+/// demand, and what time of day jobs get posted). Deliberately separate
+/// from UpworkDiscoveredJob (the Bidding SOP's on-demand, human-triggered
+/// browser-extension scrape used to decide BID/SKIP on individual jobs)
+/// and from UpworkMarketplaceJobsService's live search (explicitly
+/// no-storage, by design, since a live search can never answer "what was
+/// posted last month"). Sourced from the real `marketplaceJobPostingsSearch`
+/// GraphQL query (confirmed live, 2026-12-01 — same query
+/// UpworkGraphQLClient.searchMarketplaceJobs already uses, sorted by
+/// RECENCY instead of relevance), synced hourly by MarketJobsSyncService.
+///
+/// `skills` is a plain String[] of names, not a relation — this table is a
+/// read-mostly analytics feed, not a system of record that needs referential
+/// integrity back to Upwork's own skill ontology (same reasoning
+/// UpworkProposal.profileName/submittedBy already established for this
+/// codebase: free-text/arrays over a relation when nothing downstream needs
+/// to join through it).
+model UpworkMarketJobPosting {
+  id    String       @id @default(uuid())
+  orgId String       @map("org_id")
+  org   Organization @relation(fields: [orgId], references: [id])
+
+  upworkJobId  String  @map("upwork_job_id")
+  recordNumber String? @map("record_number")
+
+  title       String  @db.Text
+  description String  @db.Text
+  category    String?
+  subcategory String?
+  skills      String[] @default([])
+
+  experienceLevel String? @map("experience_level")
+  /// "HOURLY" | "FIXED" — derived at write time from `hourlyBudgetType`'s
+  /// presence, the same real discriminator
+  /// UpworkMarketplaceJobsService.search's docblock already confirmed live
+  /// (a fixed-price job's `amount.rawValue` comes back as the misleading
+  /// non-null string "0.0" for an hourly job too, so amount's mere presence
+  /// can't be trusted as the type signal).
+  pricingType   String  @map("pricing_type")
+  durationLabel String? @map("duration_label")
+  engagement    String?
+
+  fixedAmountRaw      String? @map("fixed_amount_raw")
+  fixedAmountCurrency String? @map("fixed_amount_currency")
+  hourlyBudgetMinRaw  String? @map("hourly_budget_min_raw")
+  hourlyBudgetMaxRaw  String? @map("hourly_budget_max_raw")
+
+  totalApplicants   Int?     @map("total_applicants")
+  freelancersToHire Int?     @map("freelancers_to_hire")
+  enterprise        Boolean  @default(false)
+  premium           Boolean  @default(false)
+
+  clientCountry             String? @map("client_country")
+  clientTotalSpentDisplay   String? @map("client_total_spent_display")
+  clientTotalHires          Int?    @map("client_total_hires")
+  clientTotalPostedJobs     Int?    @map("client_total_posted_jobs")
+  clientTotalReviews        Int?    @map("client_total_reviews")
+  clientTotalFeedback       Float?  @map("client_total_feedback")
+  clientVerificationStatus  String? @map("client_verification_status")
+
+  /// The actual analytics clock — when Upwork published this posting,
+  /// full timestamp including time-of-day (confirmed live down to the
+  /// second, e.g. "2026-12-01T16:46:59+0000"). `createdDateTime` can
+  /// predate this for a job that sat in draft; `publishedDateTime` is
+  /// what every week/month/hour-of-day breakdown in the dashboard groups
+  /// by, never `createdDateTime` or `firstSeenAt`.
+  createdDateTime   DateTime  @map("created_date_time")
+  publishedDateTime DateTime  @map("published_date_time")
+  renewedDateTime   DateTime? @map("renewed_date_time")
+
+  firstSeenAt DateTime @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime @updatedAt @map("last_seen_at")
+
+  @@unique([orgId, upworkJobId])
+  @@index([orgId, publishedDateTime])
+  @@index([orgId, category])
+  @@index([orgId, pricingType])
+  @@map("upwork_market_job_postings")
 }
 
 /// One row per generated cover letter (Part: Upwork Proposal Writing) — an

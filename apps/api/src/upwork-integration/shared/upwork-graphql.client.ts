@@ -816,6 +816,11 @@ export class UpworkGraphQLClient {
     searchTerm: string | null,
     first = 25,
     after: string | null = null,
+    /** "RECENCY" (Part: Job Market Analytics, 2026-12-01) — the continuous
+     *  history sync needs newest-first paging to walk forward from the
+     *  last-seen posting; the on-demand live search above never passes
+     *  this and keeps its existing relevance-ranked behavior unchanged. */
+    sortField: "RECENCY" | "RELEVANCE" | "CLIENT_TOTAL_CHARGE" | "CLIENT_RATING" | null = null,
   ) {
     const data = await this.request<{
       marketplaceJobPostingsSearch: {
@@ -897,8 +902,8 @@ export class UpworkGraphQLClient {
     }>(
       accessToken,
       organizationId,
-      `query($filter: MarketplaceJobPostingsSearchFilter) {
-        marketplaceJobPostingsSearch(marketPlaceJobFilter: $filter) {
+      `query($filter: MarketplaceJobPostingsSearchFilter, $sort: [MarketplaceJobPostingSearchSortAttribute!]) {
+        marketplaceJobPostingsSearch(marketPlaceJobFilter: $filter, sortAttributes: $sort) {
           totalCount
           pageInfo { endCursor hasNextPage }
           edges {
@@ -939,7 +944,10 @@ export class UpworkGraphQLClient {
           }
         }
       }`,
-      { filter: { pagination_eq: { first, ...(after ? { after } : {}) }, ...(searchTerm ? { searchExpression_eq: searchTerm } : {}) } },
+      {
+        filter: { pagination_eq: { first, ...(after ? { after } : {}) }, ...(searchTerm ? { searchExpression_eq: searchTerm } : {}) },
+        sort: sortField ? [{ field: sortField }] : undefined,
+      },
     );
     return data.marketplaceJobPostingsSearch;
   }

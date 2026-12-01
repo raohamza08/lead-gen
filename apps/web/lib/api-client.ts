@@ -1041,6 +1041,48 @@ export const api = {
           workHistorySampleSize: number;
         }
     >(`/upwork-api/marketplace-jobs/${jobId}/client-insights`),
+  // Job Market Analytics (Part: Job Market Analytics, 2026-12-01, explicit
+  // user request) — historical trend analysis over every synced Upwork
+  // marketplace job posting, distinct from the live on-demand search above.
+  getMarketJobsOverview: (days?: number) =>
+    request<{
+      windowDays: number;
+      totalPostingsInWindow: number;
+      totalPostingsAllTime: number;
+      hourlyCount: number;
+      fixedCount: number;
+      avgApplicants: number | null;
+      enterpriseCount: number;
+      byWeek: { week: string; count: number }[];
+      byMonth: { month: string; count: number }[];
+      byHourUtc: { hour: number; count: number }[];
+      byWeekday: { weekday: string; count: number }[];
+      topCategories: { label: string; count: number }[];
+      topSubcategories: { label: string; count: number }[];
+      topSkills: { label: string; count: number }[];
+      byExperienceLevel: { label: string; count: number }[];
+      byPricingType: { label: string; count: number }[];
+      topClientCountries: { label: string; count: number }[];
+    }>(`/upwork-api/market-jobs/overview${days ? `?days=${days}` : ""}`),
+  getMarketJobsRecent: (limit?: number) =>
+    request<
+      {
+        id: string;
+        upworkJobId: string;
+        title: string;
+        category: string | null;
+        subcategory: string | null;
+        skills: string[];
+        experienceLevel: string | null;
+        pricingType: string;
+        fixedAmountRaw: string | null;
+        hourlyBudgetMinRaw: string | null;
+        hourlyBudgetMaxRaw: string | null;
+        totalApplicants: number | null;
+        clientCountry: string | null;
+        publishedDateTime: string;
+      }[]
+    >(`/upwork-api/market-jobs/recent${limit ? `?limit=${limit}` : ""}`),
   // Ontology & Reference Data (spec Module F).
   getUpworkApiOntology: () =>
     request<{
