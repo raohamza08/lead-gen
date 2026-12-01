@@ -153,8 +153,16 @@ function AgentActivity({ lead, running, now }: { lead: LeadRow; running?: Runnin
   const stage = lead.pipelineState?.stage;
   const last = lead.agentRuns?.[0];
 
+  // linkedin_draft excluded here the same way it's excluded from the
+  // Preparation Pipeline's manifest and the sequencer's wait-timer map on
+  // the backend (apps/api/src/preparation/preparation-pipeline.service.ts,
+  // apps/api/src/sequencer/sequencer.service.ts) -- it's a separate,
+  // human-sent side channel that never blocks or represents the email
+  // sequence. Before this, a stale/retried-out LinkedIn-draft hiccup showed
+  // the exact same red "Agent execution failed" banner as a genuine
+  // email-blocking failure, with no way to tell them apart on the board.
   const failedExecution = lead.agentExecutions?.find(
-    (e) => e.status === "FAILED_RETRY_SCHEDULED" || e.status === "FAILED_TERMINAL",
+    (e) => e.agent !== "linkedin_draft" && (e.status === "FAILED_RETRY_SCHEDULED" || e.status === "FAILED_TERMINAL"),
   );
   if (failedExecution) {
     return <ErrorBanner execution={failedExecution} now={now} />;

@@ -10,6 +10,7 @@ export const AGENT_LABELS: Record<string, string> = {
   email: "Email agent",
   review: "Review",
   linkedin: "LinkedIn",
+  linkedin_draft: "LinkedIn",
   scheduler: "Scheduler",
   analytics: "Analytics",
   learning: "Learning",
