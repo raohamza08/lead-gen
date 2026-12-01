@@ -25,6 +25,44 @@ export function resolveMediaUrl(path: string): string {
   return `${origin}${path}`;
 }
 
+/** Job Market Analytics' own trailing-window range (Part: Job Market
+ *  Analytics filters, 2026-12-02, explicit user request — "hour to day to
+ *  week to month to quarter to bi annual to yearly to custom dates"),
+ *  mirroring apps/api/src/upwork-integration/market-jobs-analytics/
+ *  market-jobs-date-range.ts's MarketJobsRangeName. Kept local to this
+ *  module rather than imported from the backend, same convention every
+ *  other response/request shape in this file already follows. */
+export type MarketJobsRangeName =
+  | "LAST_HOUR"
+  | "LAST_DAY"
+  | "LAST_WEEK"
+  | "LAST_MONTH"
+  | "LAST_QUARTER"
+  | "LAST_6_MONTHS"
+  | "LAST_YEAR"
+  | "ALL_TIME"
+  | "CUSTOM";
+
+export interface MarketJobsRangeFilter {
+  range?: MarketJobsRangeName;
+  from?: string;
+  to?: string;
+}
+
+/** One query-string builder shared by every Job Market Analytics endpoint
+ *  so the page's single filter bar drives overview/keyword-research/recent
+ *  identically — no endpoint can drift to reading the filter differently
+ *  from the others. */
+function marketJobsRangeQS(filter?: MarketJobsRangeFilter, limit?: number): string {
+  const params = new URLSearchParams();
+  if (filter?.range) params.set("range", filter.range);
+  if (filter?.from) params.set("from", filter.from);
+  if (filter?.to) params.set("to", filter.to);
+  if (limit) params.set("limit", String(limit));
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
 /** Exported for realtime.ts — the socket handshake authenticates with the
  *  same access token every REST call already uses. */
 export function getAccessToken(): string | null {
@@ -1044,9 +1082,16 @@ export const api = {
   // Job Market Analytics (Part: Job Market Analytics, 2026-12-01, explicit
   // user request) — historical trend analysis over every synced Upwork
   // marketplace job posting, distinct from the live on-demand search above.
-  getMarketJobsOverview: (days?: number) =>
+  // Filters extended to a full hour/day/week/month/quarter/6-months/year/
+  // custom range (Part: Job Market Analytics filters, 2026-12-02, explicit
+  // user request — "each and every filter should be needed in the
+  // module") — every endpoint here shares the same {range, from, to} shape
+  // via marketJobsRangeQS so the one filter bar on the page drives all
+  // three consistently.
+  getMarketJobsOverview: (filter?: MarketJobsRangeFilter) =>
     request<{
-      windowDays: number;
+      rangeFrom: string;
+      rangeTo: string;
       totalPostingsInWindow: number;
       totalPostingsAllTime: number;
       hourlyCount: number;
@@ -1063,13 +1108,14 @@ export const api = {
       byExperienceLevel: { label: string; count: number }[];
       byPricingType: { label: string; count: number }[];
       topClientCountries: { label: string; count: number }[];
-    }>(`/upwork-api/market-jobs/overview${days ? `?days=${days}` : ""}`),
+    }>(`/upwork-api/market-jobs/overview${marketJobsRangeQS(filter)}`),
   // Per-niche keyword/skill research (Part: Job Market Keyword Research,
   // 2026-12-02, explicit user request to make the keyword analysis a
   // permanent, auto-refreshing dashboard section).
-  getMarketJobsKeywordResearch: (days?: number) =>
+  getMarketJobsKeywordResearch: (filter?: MarketJobsRangeFilter) =>
     request<{
-      windowDays: number;
+      rangeFrom: string;
+      rangeTo: string;
       niches: {
         key: string;
         label: string;
@@ -1080,8 +1126,8 @@ export const api = {
         topSkills: { label: string; count: number }[];
         suggestedTitle: string | null;
       }[];
-    }>(`/upwork-api/market-jobs/keyword-research${days ? `?days=${days}` : ""}`),
-  getMarketJobsRecent: (limit?: number) =>
+    }>(`/upwork-api/market-jobs/keyword-research${marketJobsRangeQS(filter)}`),
+  getMarketJobsRecent: (filter?: MarketJobsRangeFilter, limit?: number) =>
     request<
       {
         id: string;
@@ -1099,7 +1145,7 @@ export const api = {
         clientCountry: string | null;
         publishedDateTime: string;
       }[]
-    >(`/upwork-api/market-jobs/recent${limit ? `?limit=${limit}` : ""}`),
+    >(`/upwork-api/market-jobs/recent${marketJobsRangeQS(filter, limit)}`),
   // Ontology & Reference Data (spec Module F).
   getUpworkApiOntology: () =>
     request<{

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../../../lib/api-client";
+import { api, MarketJobsRangeFilter, MarketJobsRangeName } from "../../../../lib/api-client";
 import {
   SectionCard,
   KpiStrip,
@@ -19,11 +19,22 @@ import {
 import { UpworkAgencyConnectionGate, UpworkConnectionStatus } from "../../../../components/upwork-agency-connection-gate";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-const DAYS_OPTIONS = [
-  { value: 30, label: "30 days" },
-  { value: 90, label: "90 days" },
-  { value: 180, label: "180 days" },
-  { value: 365, label: "365 days" },
+/** Every preset the user explicitly asked for (Part: Job Market Analytics
+ *  filters, 2026-12-02 — "hour to day to week to month to quarter to bi
+ *  annual to yearly to custom dates... each and every filter should be
+ *  needed") plus All Time and Custom. Labels match the backend's own
+ *  trailing-window semantics (resolveMarketJobsRange) — "Last Month" means
+ *  exactly now-minus-1-calendar-month, not "this month so far". */
+const RANGE_OPTIONS: { value: MarketJobsRangeName; label: string }[] = [
+  { value: "LAST_HOUR", label: "Last Hour" },
+  { value: "LAST_DAY", label: "Last Day" },
+  { value: "LAST_WEEK", label: "Last Week" },
+  { value: "LAST_MONTH", label: "Last Month" },
+  { value: "LAST_QUARTER", label: "Last Quarter (3mo)" },
+  { value: "LAST_6_MONTHS", label: "Bi-Annual (6mo)" },
+  { value: "LAST_YEAR", label: "Last Year" },
+  { value: "ALL_TIME", label: "All Time" },
+  { value: "CUSTOM", label: "Custom Dates" },
 ];
 
 /**
@@ -37,24 +48,41 @@ const DAYS_OPTIONS = [
  * doesn't support.
  */
 export default function JobMarketAnalyticsPage() {
-  const [days, setDays] = useState(90);
+  const [range, setRange] = useState<MarketJobsRangeName>("LAST_QUARTER");
+  // Custom dates are plain <input type="date"> values (YYYY-MM-DD) --
+  // start empty rather than pre-filled, same reasoning
+  // apps/api/.../date-range.ts's own CUSTOM case documents: an unset bound
+  // falls back to "all time" on that side rather than guessing a default
+  // the user never asked for.
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+
+  // One filter object, passed identically to every query below -- the
+  // whole point of "each and every filter should be needed in the
+  // module": a single change here moves the overview charts, the keyword
+  // research cards, AND the recent-postings table together, never just
+  // one of them.
+  const filter: MarketJobsRangeFilter = useMemo(
+    () => (range === "CUSTOM" ? { range, from: customFrom || undefined, to: customTo || undefined } : { range }),
+    [range, customFrom, customTo],
+  );
 
   const statusQuery = useQuery({ queryKey: ["upwork-api-status"], queryFn: () => api.getUpworkApiStatus() as Promise<UpworkConnectionStatus> });
   const connected = Boolean(statusQuery.data?.connected);
 
   const overviewQuery = useQuery({
-    queryKey: ["market-jobs-overview", days],
-    queryFn: () => api.getMarketJobsOverview(days),
+    queryKey: ["market-jobs-overview", filter],
+    queryFn: () => api.getMarketJobsOverview(filter),
     enabled: connected,
   });
   const recentQuery = useQuery({
-    queryKey: ["market-jobs-recent"],
-    queryFn: () => api.getMarketJobsRecent(100),
+    queryKey: ["market-jobs-recent", filter],
+    queryFn: () => api.getMarketJobsRecent(filter, 200),
     enabled: connected,
   });
   const keywordResearchQuery = useQuery({
-    queryKey: ["market-jobs-keyword-research", days],
-    queryFn: () => api.getMarketJobsKeywordResearch(days),
+    queryKey: ["market-jobs-keyword-research", filter],
+    queryFn: () => api.getMarketJobsKeywordResearch(filter),
     enabled: connected,
   });
 
@@ -78,20 +106,48 @@ export default function JobMarketAnalyticsPage() {
             UTC — Upwork&apos;s own timestamps carry no other timezone.
           </p>
         </div>
-        <select
-          value={days}
-          onChange={(e) => setDays(Number(e.target.value))}
-          className="h-8 rounded-md border border-[var(--line)] bg-transparent px-2.5 text-xs text-ink/70"
-        >
-          {DAYS_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              Last {o.label}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={range}
+            onChange={(e) => setRange(e.target.value as MarketJobsRangeName)}
+            className="h-8 rounded-md border border-[var(--line)] bg-transparent px-2.5 text-xs text-ink/70"
+          >
+            {RANGE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          {range === "CUSTOM" && (
+            <>
+              <input
+                type="date"
+                value={customFrom}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                className="h-8 rounded-md border border-[var(--line)] bg-transparent px-2.5 text-xs text-ink/70"
+                aria-label="Custom range start date"
+              />
+              <span className="text-xs text-ink/40">to</span>
+              <input
+                type="date"
+                value={customTo}
+                onChange={(e) => setCustomTo(e.target.value)}
+                className="h-8 rounded-md border border-[var(--line)] bg-transparent px-2.5 text-xs text-ink/70"
+                aria-label="Custom range end date"
+              />
+            </>
+          )}
+        </div>
       </div>
 
-      <SectionCard title="Overview" subtitle={`Postings captured in the last ${days} days`}>
+      <SectionCard
+        title="Overview"
+        subtitle={
+          overview
+            ? `Postings from ${new Date(overview.rangeFrom).toLocaleString()} to ${new Date(overview.rangeTo).toLocaleString()} (UTC-based data)`
+            : "Loading…"
+        }
+      >
         <KpiStrip>
           <StatTile label="Postings (window)" value={formatCompact(overview?.totalPostingsInWindow ?? 0)} />
           <StatTile label="Postings (all time)" value={formatCompact(overview?.totalPostingsAllTime ?? 0)} />
@@ -337,7 +393,7 @@ export default function JobMarketAnalyticsPage() {
         )}
       </SectionCard>
 
-      <SectionCard title="Recently captured postings" subtitle="Most recent 100 jobs synced, newest first">
+      <SectionCard title="Recently captured postings" subtitle="Newest first, within the selected date range above (capped at 200 rows)">
         <DataTable
           columns={[
             { key: "title", header: "Title", render: (r) => <span className="font-medium">{r.title}</span> },

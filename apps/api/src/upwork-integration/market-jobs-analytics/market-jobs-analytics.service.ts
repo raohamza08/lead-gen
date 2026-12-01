@@ -1,11 +1,18 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../common/prisma/prisma.service";
+import { MarketJobsRangeName, resolveMarketJobsRange } from "./market-jobs-date-range";
 
 export interface MarketJobsAnalyticsQuery {
-  /** Defaults to 90 days back (Part: Job Market Analytics, 2026-12-01) --
-   *  wide enough for a real week/month trend, bounded so a default page
-   *  load never aggregates the whole, ever-growing table in JS. */
-  days?: number;
+  /** Hour/day/week/month/quarter/6-months/year/all-time trailing window,
+   *  or CUSTOM with `from`/`to` (Part: Job Market Analytics filters,
+   *  2026-12-02, explicit user request -- "each and every filter should be
+   *  needed"). Defaults to LAST_90_DAYS-equivalent coverage via
+   *  resolveMarketJobsRange's own ALL_TIME fallback being overridden by
+   *  each endpoint's own default below -- see getOverview/
+   *  getKeywordResearch/listRecent. */
+  range?: MarketJobsRangeName;
+  from?: string;
+  to?: string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -98,7 +105,8 @@ function monthKey(d: Date): string {
  * Deliberately JS-side aggregation over raw rows within the requested
  * window, same established convention as
  * UpworkDashboardService.getMonthlyTable, rather than hand-rolled raw SQL
- * this early — `days` bounds the row count a default load touches.
+ * this early -- the resolved [from, to] range (see market-jobs-date-range.ts)
+ * bounds the row count a default load touches.
  *
  * All timestamps are UTC, as Upwork returns them (confirmed live,
  * `publishedDateTime` comes back like "2026-12-01T16:46:59+0000") -- every
@@ -111,11 +119,10 @@ export class MarketJobsAnalyticsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getOverview(orgId: string, query: MarketJobsAnalyticsQuery) {
-    const days = Math.min(Math.max(query.days ?? 90, 1), 365);
-    const since = new Date(Date.now() - days * DAY_MS);
+    const { from, to } = resolveMarketJobsRange(query.range ?? "LAST_QUARTER", new Date(), query.from, query.to);
 
     const rows = await this.prisma.upworkMarketJobPosting.findMany({
-      where: { orgId, publishedDateTime: { gte: since } },
+      where: { orgId, publishedDateTime: { gte: from, lte: to } },
       select: {
         category: true,
         subcategory: true,
@@ -179,7 +186,8 @@ export class MarketJobsAnalyticsService {
         .map(([label, count]) => ({ label, count }));
 
     return {
-      windowDays: days,
+      rangeFrom: from,
+      rangeTo: to,
       totalPostingsInWindow: rows.length,
       totalPostingsAllTime: totalCount,
       hourlyCount,
@@ -215,8 +223,7 @@ export class MarketJobsAnalyticsService {
    * data does, satisfying "update hota rahay jesay new data aye."
    */
   async getKeywordResearch(orgId: string, query: MarketJobsAnalyticsQuery) {
-    const days = Math.min(Math.max(query.days ?? 365, 1), 365);
-    const since = new Date(Date.now() - days * DAY_MS);
+    const { from, to } = resolveMarketJobsRange(query.range ?? "ALL_TIME", new Date(), query.from, query.to);
 
     const topN = <T>(map: Map<T, number>, n: number) =>
       [...map.entries()]
@@ -227,7 +234,7 @@ export class MarketJobsAnalyticsService {
     const niches = await Promise.all(
       NICHE_DEFINITIONS.map(async (niche) => {
         const rows = await this.prisma.upworkMarketJobPosting.findMany({
-          where: { orgId, subcategory: { in: niche.subcategories }, publishedDateTime: { gte: since } },
+          where: { orgId, subcategory: { in: niche.subcategories }, publishedDateTime: { gte: from, lte: to } },
           select: { title: true, skills: true, publishedDateTime: true },
         });
 
@@ -268,16 +275,22 @@ export class MarketJobsAnalyticsService {
       }),
     );
 
-    return { windowDays: days, niches };
+    return { rangeFrom: from, rangeTo: to, niches };
   }
 
   /** Raw list for the dashboard's DataTable twin (Part: Job Market
    *  Analytics) -- every chart above must have a readable table view, same
    *  convention as chart-kit.tsx's ChartWithTable throughout the rest of
-   *  the app. Paginated, newest first. */
-  async listRecent(orgId: string, limit = 200) {
+   *  the app. Paginated, newest first. Now range-filtered too (Part: Job
+   *  Market Analytics filters, 2026-12-02, explicit user request -- "each
+   *  and every filter should be needed in the module," not just the
+   *  charts above it) -- `limit` stays as a secondary safety cap, not the
+   *  only control, so a wide range doesn't silently dump thousands of rows
+   *  into one table render. */
+  async listRecent(orgId: string, query: MarketJobsAnalyticsQuery, limit = 200) {
+    const { from, to } = resolveMarketJobsRange(query.range ?? "ALL_TIME", new Date(), query.from, query.to);
     return this.prisma.upworkMarketJobPosting.findMany({
-      where: { orgId },
+      where: { orgId, publishedDateTime: { gte: from, lte: to } },
       orderBy: { publishedDateTime: "desc" },
       take: Math.min(Math.max(limit, 1), 500),
     });
