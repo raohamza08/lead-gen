@@ -54,8 +54,17 @@ function bigramsOf(words: string[]): string[] {
   return out;
 }
 
+/** Common acronyms that should stay all-caps rather than Title-Case'd --
+ *  without this, "api integration" renders as "Api Integration" instead of
+ *  "API Integration", which looks like a typo in a profile-title
+ *  suggestion a human is meant to actually copy. */
+const ACRONYMS = new Set(["api", "apis", "crm", "erp", "seo", "ai", "ugc", "b2b", "saas", "qa", "cad", "ar", "vr", "nft", "pr"]);
+
 function capitalizeWords(phrase: string): string {
-  return phrase.replace(/\b\w/g, (c) => c.toUpperCase());
+  return phrase
+    .split(/\s+/)
+    .map((w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w.replace(/\b\w/g, (c) => c.toUpperCase())))
+    .join(" ");
 }
 
 /** Upwork's own skill slugs are hyphenated lowercase (e.g.
