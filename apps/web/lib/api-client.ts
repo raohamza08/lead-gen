@@ -1064,6 +1064,23 @@ export const api = {
       byPricingType: { label: string; count: number }[];
       topClientCountries: { label: string; count: number }[];
     }>(`/upwork-api/market-jobs/overview${days ? `?days=${days}` : ""}`),
+  // Per-niche keyword/skill research (Part: Job Market Keyword Research,
+  // 2026-12-02, explicit user request to make the keyword analysis a
+  // permanent, auto-refreshing dashboard section).
+  getMarketJobsKeywordResearch: (days?: number) =>
+    request<{
+      windowDays: number;
+      niches: {
+        key: string;
+        label: string;
+        jobCount: number;
+        oldestPostingCovered: string | null;
+        topTitleKeywords: { label: string; count: number }[];
+        topTitlePhrases: { label: string; count: number }[];
+        topSkills: { label: string; count: number }[];
+        suggestedTitle: string | null;
+      }[];
+    }>(`/upwork-api/market-jobs/keyword-research${days ? `?days=${days}` : ""}`),
   getMarketJobsRecent: (limit?: number) =>
     request<
       {

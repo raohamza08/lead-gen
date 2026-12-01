@@ -52,6 +52,11 @@ export default function JobMarketAnalyticsPage() {
     queryFn: () => api.getMarketJobsRecent(100),
     enabled: connected,
   });
+  const keywordResearchQuery = useQuery({
+    queryKey: ["market-jobs-keyword-research", days],
+    queryFn: () => api.getMarketJobsKeywordResearch(days),
+    enabled: connected,
+  });
 
   const overview = overviewQuery.data;
 
@@ -256,6 +261,81 @@ export default function JobMarketAnalyticsPage() {
           />
         </SectionCard>
       </div>
+
+      <SectionCard
+        title="Keyword & skill research by niche"
+        subtitle="What clients actually type in job titles and tag as required skills — the basis for what to put in your Upwork profile title and skills list. Updates automatically as new postings sync in."
+      >
+        {keywordResearchQuery.isLoading ? (
+          <p className="py-6 text-center text-xs text-ink/45">Loading…</p>
+        ) : (
+          <div className="grid gap-5 lg:grid-cols-2">
+            {(keywordResearchQuery.data?.niches ?? []).map((niche) => (
+              <div key={niche.key} className="card p-5">
+                <div className="mb-3 flex items-start justify-between gap-2">
+                  <h3 className="text-sm font-semibold tracking-tight">{niche.label}</h3>
+                  <span className="shrink-0 text-xs text-ink/50">{formatCompact(niche.jobCount)} jobs</span>
+                </div>
+
+                {niche.jobCount === 0 ? (
+                  <p className="text-xs text-ink/45">No postings synced yet for this niche in the selected window.</p>
+                ) : (
+                  <>
+                    {niche.suggestedTitle && (
+                      <div className="mb-4 rounded-md border border-[rgb(var(--accent-rgb)/0.25)] bg-[rgb(var(--accent-rgb)/0.06)] px-3 py-2">
+                        <div className="text-[10px] font-medium uppercase tracking-wide text-ink/50">Suggested profile title</div>
+                        <div className="mt-0.5 text-sm font-medium text-accent">{niche.suggestedTitle}</div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <div>
+                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Top title phrases</div>
+                        <ul className="flex flex-col gap-1">
+                          {niche.topTitlePhrases.slice(0, 6).map((p) => (
+                            <li key={p.label} className="flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate text-ink/80">{p.label}</span>
+                              <span className="tabular shrink-0 text-ink/45">{p.count}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Top title keywords</div>
+                        <ul className="flex flex-col gap-1">
+                          {niche.topTitleKeywords.slice(0, 6).map((k) => (
+                            <li key={k.label} className="flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate text-ink/80">{k.label}</span>
+                              <span className="tabular shrink-0 text-ink/45">{k.count}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Top tagged skills</div>
+                        <ul className="flex flex-col gap-1">
+                          {niche.topSkills.slice(0, 6).map((s) => (
+                            <li key={s.label} className="flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate text-ink/80">{s.label}</span>
+                              <span className="tabular shrink-0 text-ink/45">{s.count}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    {niche.oldestPostingCovered && (
+                      <p className="mt-3 text-[10px] text-ink/40">
+                        Based on postings back to {new Date(niche.oldestPostingCovered).toLocaleDateString()}.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </SectionCard>
 
       <SectionCard title="Recently captured postings" subtitle="Most recent 100 jobs synced, newest first">
         <DataTable

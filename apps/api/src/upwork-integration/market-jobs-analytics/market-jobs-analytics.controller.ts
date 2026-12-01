@@ -23,6 +23,14 @@ export class MarketJobsAnalyticsController {
     return this.analytics.getOverview(user.orgId, { days: days ? Number(days) : undefined });
   }
 
+  /** Per-niche keyword/skill research (Part: Job Market Keyword Research,
+   *  2026-12-02) -- see MarketJobsAnalyticsService.getKeywordResearch's own
+   *  docblock. */
+  @Get("market-jobs/keyword-research")
+  keywordResearch(@CurrentUser() user: JwtClaims, @Query("days") days?: string) {
+    return this.analytics.getKeywordResearch(user.orgId, { days: days ? Number(days) : undefined });
+  }
+
   @Get("market-jobs/recent")
   recent(@CurrentUser() user: JwtClaims, @Query("limit") limit?: string) {
     return this.analytics.listRecent(user.orgId, limit ? Number(limit) : undefined);

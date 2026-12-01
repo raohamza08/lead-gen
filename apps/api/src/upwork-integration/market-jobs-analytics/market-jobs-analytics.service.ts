@@ -11,6 +11,62 @@ export interface MarketJobsAnalyticsQuery {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** This agency's own service-line buckets (Part: Job Market Keyword
+ *  Research, 2026-12-02, explicit user request -- "ye table job market
+ *  analysis module me add karo... update hota rahay"), each mapped to the
+ *  real Upwork subcategory slugs confirmed live against actual synced data
+ *  (see the category/subcategory distribution pulled 2026-12-01). "Niche"
+ *  is our own grouping, not an Upwork concept -- Upwork's own taxonomy has
+ *  no single category matching e.g. "Pitch Deck," which Upwork folds into
+ *  the same slug as general graphic/presentation design. */
+const NICHE_DEFINITIONS: { key: string; label: string; subcategories: string[] }[] = [
+  { key: "graphic_design", label: "Graphic Design & Branding", subcategories: ["graphic_editorial_presentation_design", "branding_logo_design"] },
+  { key: "video_editing", label: "Video Editing & Animation", subcategories: ["video_animation"] },
+  { key: "ecommerce_dev", label: "Ecommerce Development (Shopify/Woo)", subcategories: ["ecommerce_development"] },
+  { key: "web_dev", label: "Web Development", subcategories: ["web_development", "web_mobile_design"] },
+  { key: "virtual_assistance", label: "Virtual Assistance / Admin Support", subcategories: ["virtual_assistance"] },
+  { key: "lead_gen_marketing", label: "Lead Generation / Digital Marketing", subcategories: ["lead_generation_telemarketing", "digital_marketing"] },
+  { key: "ai_automation", label: "AI / Automation & CRM", subcategories: ["ai_apps_integration", "erp_crm_software"] },
+];
+
+/** Deliberately short and generic -- the goal is stripping filler words
+ *  from a job TITLE/description, not full NLP stopword removal. */
+const STOPWORDS = new Set([
+  "a","an","the","and","or","but","for","with","to","of","in","on","at","is","are","was","were","be","been","being",
+  "this","that","these","those","i","we","you","your","our","it","its","as","by","from","will","would","should",
+  "can","could","have","has","had","need","needed","needs","looking","who","which","their","they",
+  "us","me","my","over","into","about","per","using","use","not","no","if","so","up","out","also","like",
+  "want","wanted","able","must","please","etc","job","work","working","project","projects","time","long","term",
+  "experience","experienced","candidate","candidates","someone","person","ideal","role","responsibilities","new",
+]);
+
+function tokenizeText(text: string | null | undefined): string[] {
+  return (text ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s+]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !STOPWORDS.has(w) && !/^\d+$/.test(w));
+}
+
+function bigramsOf(words: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length - 1; i++) out.push(`${words[i]} ${words[i + 1]}`);
+  return out;
+}
+
+function capitalizeWords(phrase: string): string {
+  return phrase.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** Upwork's own skill slugs are hyphenated lowercase (e.g.
+ *  "adobe-illustrator", "lead-generation") -- turned into the same
+ *  capitalized, space-separated form a human would actually type into a
+ *  profile title. */
+function humanizeSkill(slug: string | undefined): string {
+  if (!slug) return "";
+  return capitalizeWords(slug.replace(/-/g, " "));
+}
+
 function isoWeekKey(d: Date): string {
   // ISO week number -- Thursday of the week decides which ISO year it
   // belongs to, same algorithm every ISO-week implementation uses.
@@ -134,6 +190,76 @@ export class MarketJobsAnalyticsService {
       byPricingType: topN(byPricingType, 2),
       topClientCountries: topN(byClientCountry, 15),
     };
+  }
+
+  /**
+   * Per-niche keyword/skill research (Part: Job Market Keyword Research,
+   * 2026-12-02, explicit user request to make the one-off chat analysis a
+   * permanent, auto-refreshing dashboard section rather than a frozen
+   * report). For each of NICHE_DEFINITIONS' agency-defined buckets: the
+   * most frequent single words and two-word phrases in real job TITLES
+   * (what Upwork's own search weighs most heavily when matching a
+   * freelancer profile), the most frequently TAGGED skills (an exact,
+   * non-NLP signal straight from the posting's own skills[] field), and a
+   * suggested profile-title fragment built directly from those two live
+   * signals -- never a hardcoded opinion, so it moves as the underlying
+   * data does, satisfying "update hota rahay jesay new data aye."
+   */
+  async getKeywordResearch(orgId: string, query: MarketJobsAnalyticsQuery) {
+    const days = Math.min(Math.max(query.days ?? 365, 1), 365);
+    const since = new Date(Date.now() - days * DAY_MS);
+
+    const topN = <T>(map: Map<T, number>, n: number) =>
+      [...map.entries()]
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, n)
+        .map(([label, count]) => ({ label, count }));
+
+    const niches = await Promise.all(
+      NICHE_DEFINITIONS.map(async (niche) => {
+        const rows = await this.prisma.upworkMarketJobPosting.findMany({
+          where: { orgId, subcategory: { in: niche.subcategories }, publishedDateTime: { gte: since } },
+          select: { title: true, skills: true, publishedDateTime: true },
+        });
+
+        const titleWords = new Map<string, number>();
+        const titlePhrases = new Map<string, number>();
+        const skills = new Map<string, number>();
+        let oldest: Date | null = null;
+
+        for (const r of rows) {
+          const words = tokenizeText(r.title);
+          for (const w of words) titleWords.set(w, (titleWords.get(w) ?? 0) + 1);
+          for (const b of bigramsOf(words)) titlePhrases.set(b, (titlePhrases.get(b) ?? 0) + 1);
+          for (const s of r.skills) skills.set(s, (skills.get(s) ?? 0) + 1);
+          if (!oldest || r.publishedDateTime < oldest) oldest = r.publishedDateTime;
+        }
+
+        const topPhrases = topN(titlePhrases, 10);
+        const topSkillsList = topN(skills, 15);
+        // Built live from whatever currently ranks highest -- never a fixed
+        // string -- so this line genuinely changes if client language
+        // shifts over time, which is the whole point of making this a
+        // dashboard section instead of a one-off chat answer.
+        const suggestedTitle =
+          topPhrases.length > 0
+            ? `${capitalizeWords(topPhrases[0].label)}${topSkillsList[1] ? ` — ${humanizeSkill(topSkillsList[0]?.label)} & ${humanizeSkill(topSkillsList[1].label)}` : ""}`
+            : null;
+
+        return {
+          key: niche.key,
+          label: niche.label,
+          jobCount: rows.length,
+          oldestPostingCovered: oldest,
+          topTitleKeywords: topN(titleWords, 15),
+          topTitlePhrases: topPhrases,
+          topSkills: topSkillsList,
+          suggestedTitle,
+        };
+      }),
+    );
+
+    return { windowDays: days, niches };
   }
 
   /** Raw list for the dashboard's DataTable twin (Part: Job Market
