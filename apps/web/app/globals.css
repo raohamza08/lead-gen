@@ -8,70 +8,85 @@
  * placeholder in tailwind.config.ts. The plain `--ink`/`--paper`/`--line`
  * aliases are for raw CSS consumers (chart props, arbitrary-value utilities).
  *
- * Outlook-spec palette (Part: full UI redesign per UI.md, 2026-10-23,
- * explicit user request — "update the system UI exactly as per the md
- * file", "fully replace" the previous premium orange/near-black theme).
- * Token NAMES are unchanged from the previous theme (--accent-rgb, --ink-rgb,
- * etc.) so every existing `bg-accent`/`text-ink`/`border-[var(--line)]`
- * consumer across the app picks up the new values automatically — only the
- * values themselves change, per the spec's measured hex values (Section 4).
+ * iOS 26 "Liquid Glass" palette (Part: full iOS 26 theme, explicit user
+ * request — "apply ios 26 theme on the complete system", confirmed as a
+ * full reset including Apple's own system colors, both light and dark).
+ * Fully replaces the previous Outlook/Fluent-2 clone (UI.md spec,
+ * 2026-10-23) — same token-layer strategy as every theme pass before it:
+ * token NAMES stay identical (--accent-rgb, --ink-rgb, --line, etc.) so
+ * every existing `bg-accent`/`text-ink`/`border-[var(--line)]` consumer
+ * across the app picks up the new values with zero per-page edits — only
+ * the values themselves change, now mapped onto Apple's real, public HIG
+ * system-color constants rather than a mockup's measured pixels.
+ *
+ * Mapping (light mode = iOS Light appearance):
+ *   --accent      -> systemBlue    #007AFF
+ *   --good        -> systemGreen   #34C759
+ *   --bad         -> systemRed     #FF3B30
+ *   --gold        -> systemOrange  #FF9500 (warning role)
+ *   --info        -> systemBlue (Apple has no separate "info" hue)
+ *   --secondary   -> systemGray    #8E8E93 (same value in both appearances
+ *                     — HIG keeps this one gray constant across light/dark,
+ *                     only backgrounds and labels invert)
+ *   --paper       -> secondarySystemBackground #F2F2F7 (the grouped canvas
+ *                     glass surfaces float on — plain white reads flat/
+ *                     Settings.app-like grouped background is closer to the
+ *                     actual Liquid Glass material: panels visibly blur a
+ *                     tinted canvas rather than disappearing into white)
+ *   --ink         -> label #1C1C1E (HIG's own near-black, not pure #000 —
+ *                     "Label" is deliberately softened from true black)
+ *   --line        -> separator rgba(60,60,67,0.29) (HIG's literal hairline)
  * Chart series colors are kept as their own previously-validated 4-slot
- * categorical palette (lightness/chroma/CVD-separation already checked
- * against this app's real surfaces) — the spec has no opinion on chart
- * color, so there's nothing in it to replace here.
+ * categorical palette — out of scope for a materials/color-system reskin.
  */
 :root {
-  --paper-rgb: 255 255 255;
-  --ink-rgb: 36 36 36;
-  --accent-rgb: 15 108 189;
-  /* Classic Outlook hyperlink blue (spec Section 4) — used by .link-classic
-     style consumers, not the brand accent itself. */
-  --gold-rgb: 184 134 58;
-  /* Fluent UI semantic success/danger (Part: full UI redesign) — the spec
-     itself only calls out red for "report/junk" (Section 7); these are the
-     real Fluent 2 tokens for the same roles elsewhere in the app. */
-  --good-rgb: 16 124 16;
-  --bad-rgb: 196 49 51;
-  --secondary-rgb: 97 97 97;
-  --info-rgb: 0 120 212;
-  /* No second accent/gradient anywhere in this spec — kept defined (equal to
-     the primary) so --btn-primary-bg below never needs a dark-only branch. */
-  --accent-2-rgb: 15 108 189;
-  /* White text on the brand blue clears ~4.6:1 (spec Section 6.1 — "white
-     text/icons throughout" the top bar), true in both themes since the
-     accent hue itself doesn't change between them. */
+  --paper-rgb: 242 242 247;
+  --ink-rgb: 28 28 30;
+  --accent-rgb: 0 122 255;
+  --gold-rgb: 255 149 0;
+  --good-rgb: 52 199 89;
+  --bad-rgb: 255 59 48;
+  --secondary-rgb: 142 142 147;
+  --info-rgb: 0 122 255;
+  /* No second accent/gradient — Liquid Glass panels get their shimmer from
+     blur/specular-highlight, not a two-tone fill; kept equal so
+     --btn-primary-bg never needs a dark-only branch. */
+  --accent-2-rgb: 0 122 255;
+  /* White text on systemBlue clears ~3.9:1 — true to how Apple's own UI
+     actually renders filled buttons (HIG accepts this for large-text
+     buttons); same in both themes since the accent hue doesn't change. */
   --accent-contrast-rgb: 255 255 255;
 
   --paper: rgb(var(--paper-rgb));
   --ink: rgb(var(--ink-rgb));
   --accent: rgb(var(--accent-rgb));
-  /* Hairline border, spec's literal #E0E0E0 (Section 4) rather than an
-     ink-derived alpha — the spec measures this as its own flat gray, not a
-     tint of the text color. */
-  --line: #e0e0e0;
-  /* Flat in both themes now — the spec has no gradient anywhere (Section 5:
-     "almost entirely flat — no drop shadows"); kept as a gradient *function*
-     so button.tsx's `background-image: var(--btn-primary-bg)` still works
-     unchanged, it just resolves to one solid color. */
+  --line: rgba(60, 60, 67, 0.29);
   --btn-primary-bg: linear-gradient(135deg, rgb(var(--accent-rgb)), rgb(var(--accent-rgb)));
 
   --chart-grid: #e1e2e5;
   --chart-axis: #c3c5c9;
-  --ink-muted: #616161;
-  /* App-rail background (Part: full UI redesign per UI.md, Section 4 —
-     "App-rail / toolbar-area gray... Left icon rail background, disabled
-     button background") and views-pane selected-row background (Section 4
-     — "Selected-folder gray... Selected item in the views/folder pane").
-     Kept as their own tokens rather than aliased to --surface/--line since
-     the spec measures them as distinct flat grays, not derived from
-     another color. */
-  --rail-bg: #f0f0f0;
-  --selected-bg: #e6e6e6;
+  --ink-muted: #3c3c43b3;
+  /* Sidebar/rail background — a glass tint over the canvas, not a flat
+     gray chip (Section: Liquid Glass sidebars are translucent, not solid). */
+  --rail-bg: rgba(255, 255, 255, 0.55);
+  /* Selected nav row — accent-tinted glass pill, not a flat gray chip,
+     matching how iOS highlights a selected list/sidebar row. */
+  --selected-bg: rgba(0, 122, 255, 0.12);
 
   --series-1: #2a78d6;
   --series-2: #eb6834;
   --series-3: #1baf7a;
   --series-4: #eda100;
+
+  /* Liquid Glass material tokens (Part: full iOS 26 theme) — the blur/
+     saturation recipe every `.glass-surface`/`.card` rule below draws from,
+     centralized so light/dark only ever need to change the TINT, never the
+     blur mechanics themselves. */
+  --glass-blur: 28px;
+  --glass-saturate: 180%;
+  --glass-tint: rgba(255, 255, 255, 0.62);
+  --glass-tint-raised: rgba(255, 255, 255, 0.78);
+  --glass-highlight: rgba(255, 255, 255, 0.6);
 
   /* Tells the browser which palette to use for anything it renders itself
      rather than from our CSS -- native <select> dropdown popups, scrollbars,
@@ -86,68 +101,42 @@
 
 /* The :not() guard lets an explicit light stamp beat OS-dark; the
    [data-theme="dark"] block below covers the toggle in the other direction. */
-/* Dark palette v2 (Part: premium dark theme pass, 2026-09-02) — the previous
-   dark theme used a flat, hue-less mid-gray paper (#14171c) and a border
-   that was just ink-at-12%, which reads as "default shadcn dark mode" rather
-   than a deliberate theme. This pass: (1) deepens paper to a near-black with
-   a barely-there cool undertone instead of neutral gray, (2) decouples
-   --line from ink into its own low-alpha white hairline (a flat 12%-of-ink
-   border was too loud against the new deeper paper), (3) richens the accent
-   into a more saturated jewel teal so primary actions/focus rings read as
-   intentional rather than muted, and (4) is layered with the elevation
-   changes further down (surface luminance steps + inset highlight shadows)
-   — the two sections together are what produce the "premium" read, neither
-   does it alone. */
-/* Premium dark theme pass v4 (2026-10-19) — after three reference images
-   gave three different accent hues in one session (a red-orange wallet,
-   a teal fintech dashboard, a light glassmorphic one), the user explicitly
-   handed accent choice to judgment ("any colour that looks good... smooth
-   and eye comforting") rather than picking one. Landed on a soft coral
-   (#F2754A) — warm enough to keep the brand identity the earlier orange/red
-   passes established (and reuse their glow/gradient infrastructure
-   untouched), but less saturated than Vaulto's alarm-adjacent #FF3B00 for
-   something meant to be stared at during long working sessions. Kept
-   deliberately apart from --gold (217,174,99, a khaki-amber) so a warning
-   pill and the brand accent don't read as the same colour. Paper stays
-   true near-black (#0b0b0b, from v3), ink stays pure white. Both accent
-   slots keep feeding the primary-button gradient / .btn-primary-glow hover
-   bloom / body aurora blooms from v3 — only the hue changed, not the
-   mechanism. --series-1..4 untouched (validated against this app's
-   surfaces for WCAG/CVD separation, see file-top comment). */
-/* Dark complement to the Outlook-spec palette (Part: full UI redesign,
-   2026-10-23) — the spec itself only documents Outlook Web's light theme
-   (that's the only rendering it captured), so there is no literal source
-   for dark mode. This keeps the exact same flat, no-gradient, no-glow
-   design LANGUAGE the spec establishes (Section 5) and the same brand
-   blue accent (its hue doesn't need to change for dark backgrounds), just
-   on Fluent 2's own real dark-theme neutrals rather than inventing new
-   ones — #0F6CBD is Microsoft's own brand blue and already ships
-   unmodified in Fluent's dark theme. */
+/* iOS 26 dark appearance (Part: full iOS 26 theme) — Apple's own dark-mode
+   system constants, not an invented complement: systemBlue/Green/Red/Orange
+   all get their real dark-appearance HIG values (they genuinely differ from
+   light mode, unlike --secondary/systemGray which HIG keeps constant). Paper
+   drops to true black (#000000) — iOS dark mode's canvas, with glass panels
+   floating above it at --glass-tint's dark value rather than near-black
+   trying to read as "a card." */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper-rgb: 32 31 30;
-    --ink-rgb: 243 242 241;
-    --accent-rgb: 15 108 189;
-    --accent-2-rgb: 15 108 189;
+    --paper-rgb: 0 0 0;
+    --ink-rgb: 255 255 255;
+    --accent-rgb: 10 132 255;
+    --accent-2-rgb: 10 132 255;
     --accent-contrast-rgb: 255 255 255;
-    --gold-rgb: 217 174 99;
-    --good-rgb: 108 203 95;
-    --bad-rgb: 243 138 137;
-    --secondary-rgb: 200 198 196;
-    --info-rgb: 71 163 234;
-    --line: rgb(255 255 255 / 0.12);
+    --gold-rgb: 255 159 10;
+    --good-rgb: 48 209 88;
+    --bad-rgb: 255 69 58;
+    --secondary-rgb: 142 142 147;
+    --info-rgb: 10 132 255;
+    --line: rgba(84, 84, 88, 0.65);
     --btn-primary-bg: linear-gradient(135deg, rgb(var(--accent-rgb)), rgb(var(--accent-rgb)));
 
     --chart-grid: #3b3a39;
     --chart-axis: #605e5c;
-    --ink-muted: #c8c6c4;
-    --rail-bg: #201f1e;
-    --selected-bg: #3b3a39;
+    --ink-muted: #ebebf599;
+    --rail-bg: rgba(28, 28, 30, 0.55);
+    --selected-bg: rgba(10, 132, 255, 0.22);
 
     --series-1: #4a97ea;
     --series-2: #e06730;
     --series-3: #23b17d;
     --series-4: #d69200;
+
+    --glass-tint: rgba(28, 28, 30, 0.6);
+    --glass-tint-raised: rgba(44, 44, 46, 0.75);
+    --glass-highlight: rgba(255, 255, 255, 0.08);
 
     color-scheme: dark;
   }
@@ -159,37 +148,43 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper-rgb: 32 31 30;
-  --ink-rgb: 243 242 241;
-  --accent-rgb: 15 108 189;
-  --accent-2-rgb: 15 108 189;
+  --paper-rgb: 0 0 0;
+  --ink-rgb: 255 255 255;
+  --accent-rgb: 10 132 255;
+  --accent-2-rgb: 10 132 255;
   --accent-contrast-rgb: 255 255 255;
-  --gold-rgb: 217 174 99;
-  --good-rgb: 108 203 95;
-  --bad-rgb: 243 138 137;
-  --secondary-rgb: 200 198 196;
-  --info-rgb: 71 163 234;
-  --line: rgb(255 255 255 / 0.12);
+  --gold-rgb: 255 159 10;
+  --good-rgb: 48 209 88;
+  --bad-rgb: 255 69 58;
+  --secondary-rgb: 142 142 147;
+  --info-rgb: 10 132 255;
+  --line: rgba(84, 84, 88, 0.65);
   --btn-primary-bg: linear-gradient(135deg, rgb(var(--accent-rgb)), rgb(var(--accent-rgb)));
 
   --chart-grid: #3b3a39;
   --chart-axis: #605e5c;
-  --ink-muted: #c8c6c4;
+  --ink-muted: #ebebf599;
+  --rail-bg: rgba(28, 28, 30, 0.55);
+  --selected-bg: rgba(10, 132, 255, 0.22);
 
   --series-1: #4a97ea;
   --series-2: #e06730;
   --series-3: #23b17d;
   --series-4: #d69200;
+
+  --glass-tint: rgba(28, 28, 30, 0.6);
+  --glass-tint-raised: rgba(44, 44, 46, 0.75);
+  --glass-highlight: rgba(255, 255, 255, 0.08);
 }
 
-/* Flat elevation (Part: full UI redesign per UI.md, 2026-10-23) — the spec
-   is explicit (Section 5): "the whole app is almost entirely flat — no drop
-   shadows on panels or cards. The only elevation cues are the hairline 1px
-   borders between panes and the 1px selection outline." Shadow tokens stay
-   defined (at "none") rather than deleted, so no consumer's
-   `box-shadow: var(--shadow-sm)` breaks — they just resolve to nothing now.
-   Radius is the spec's one literal value used almost everywhere (Section 5:
-   "almost everything uses 4px radius"). */
+/* Liquid Glass elevation (Part: full iOS 26 theme) — the opposite posture
+   from the previous Outlook-clone pass: iOS 26's defining material trait is
+   soft, diffused shadows + a translucent blurred surface, never a flat
+   hairline-only card. Radius goes to Apple's own "continuous corner" scale
+   (large, friendly, never a sharp 4px rectangle) via tailwind.config.ts's
+   borderRadius override — same "change the scale once, every existing
+   rounded-md/rounded-lg utility class across the app picks it up" trick
+   used for every token pass before this one. */
 :root {
   /* RGB-channel form (Part: UI/UX Redesign, 2026-09-01) so Tailwind's
      `surface`/`surface-elevated` aliases can apply an opacity modifier the
@@ -199,10 +194,12 @@
   --surface-raised-rgb: 255 255 255;
   --surface: rgb(var(--surface-rgb));
   --surface-raised: rgb(var(--surface-raised-rgb));
-  --shadow-sm: none;
-  --shadow-md: none;
-  --shadow-lg: none;
-  --radius: 4px;
+  /* Soft, large-blur, low-opacity — Apple's elevation shadows are diffuse
+     glows, never a sharp offset rectangle. */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.03);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.05);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.14), 0 4px 12px rgba(0, 0, 0, 0.06);
+  --radius: 18px;
 
   /* Animation tokens (Part: UI/UX Redesign, 2026-09-01) — every transition
      added across the redesign draws from these three durations and three
@@ -219,47 +216,48 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    /* Fluent 2 dark-theme card tone — one step up from --paper's 32/31/30,
-       same "slightly lighter than canvas" relationship light mode has
-       (white card on white canvas, differentiated only by the hairline
-       border) translated to dark neutrals. No shadow, same as light mode. */
-    --surface-rgb: 41 40 39;
-    --surface-raised-rgb: 50 49 48;
+    /* iOS dark-mode card tone — one step up from true-black --paper, the
+       same relationship light mode has (glass panel floats visibly above
+       its canvas), just translated to dark neutrals with real glass
+       opacity rather than a flat solid. */
+    --surface-rgb: 28 28 30;
+    --surface-raised-rgb: 44 44 46;
     --surface: rgb(var(--surface-rgb));
     --surface-raised: rgb(var(--surface-raised-rgb));
-    --shadow-sm: none;
-    --shadow-md: none;
-    --shadow-lg: none;
+    /* Shadows barely register against a true-black canvas — depth reads
+       through the glass tint/blur instead, same as real iOS dark mode. */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.6);
   }
 }
 
 :root[data-theme="dark"] {
-  --surface-rgb: 41 40 39;
-  --surface-raised-rgb: 50 49 48;
+  --surface-rgb: 28 28 30;
+  --surface-raised-rgb: 44 44 46;
   --surface: rgb(var(--surface-rgb));
   --surface-raised: rgb(var(--surface-raised-rgb));
-  --shadow-sm: none;
-  --shadow-md: none;
-  --shadow-lg: none;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.6);
 }
 
 body {
   background: var(--paper);
   color: var(--ink);
-  font-family: "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Inter, sans-serif;
+  /* -apple-system first (Part: full iOS 26 theme) — the real San Francisco
+     system font on macOS/iOS Safari and Chromium. "SF Pro Display"/"SF Pro
+     Text" are named next as harmless hints (Apple doesn't license SF Pro
+     for general web-font embedding, so there's no actual font file here —
+     these entries only matter on a device that already has the font
+     installed locally). Inter is the real fallback that lands for most of
+     this team (Windows Chrome, confirmed via dev-env notes) — closest
+     freely-licensed match to SF Pro's proportions, loaded via Google Fonts
+     in app/layout.tsx so it's an actual rendered font, not a silent
+     fallthrough to Segoe UI. */
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Inter, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-
-/* Flat canvas, no aurora/grain/glassmorphism (Part: full UI redesign per
-   UI.md, 2026-10-23) — the previous premium dark theme's ambient bloom,
-   matte grain texture, and glassmorphic overlay blur all directly
-   contradict this spec's explicit "almost entirely flat" aesthetic
-   (Section 5) and its plain solid-fill overlay pattern (Section 6.8's
-   settings overlay uses a hard edge, not a soft blur). Removed outright
-   rather than toned down — there's no "subtle" version of a glass blur
-   that belongs in this design language. `.glass-surface` is left as a
-   plain class with no special rule, so any existing consumer just renders
-   with the ordinary flat --surface background now. */
 
 /* Minimal scrollbar (Part: premium dark theme pass, 2026-09-02) — the OS
    default scrollbar is opaque and theme-unaware, and stands out as an
@@ -319,11 +317,23 @@ select, option {
    group renders inside cards of very different widths (a full-width section
    vs. one half of a paired lg:grid-cols-2 row); a viewport media query
    can't tell those apart. */
-.card {
-  background: var(--surface);
+/* Liquid Glass material (Part: full iOS 26 theme) — backdrop blur +
+   saturation boost + a translucent tint, plus a thin inset top-edge
+   highlight that's the visual tell distinguishing "blurred glass" from "a
+   plain semi-transparent panel." `-webkit-` prefix kept alongside the
+   unprefixed property — backdrop-filter still needs it on Safari/iOS,
+   exactly the platform this theme is modeling. `.glass-surface` (already
+   worn by every dropdown/modal/popover since the previous premium-dark
+   pass) gets the identical recipe here so overlays and cards read as the
+   same material system. */
+.card,
+.glass-surface {
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--shadow-md);
   container-type: inline-size;
 }
 
@@ -369,6 +379,15 @@ select, option {
    harmless 1px line trailing into its own unused space — vastly less
    visible than a multi-hundred-pixel block, and only the strip's true
    last child needs the explicit overrides below. */
+/* Individual glass tiles with real gaps, not hairline-divided flat cells
+   (Part: full iOS 26 theme) — iOS KPI/stat groupings read as separate
+   rounded glass cards, never one flat strip with internal divider lines.
+   This also makes the old unfilled-trailing-track divider bug (see the
+   comment block above, still accurate history for why the PREVIOUS
+   approach used per-cell borders) structurally impossible rather than
+   merely worked around: an empty grid track under `gap` simply has no
+   `.kpi-cell` in it, so nothing ever paints there — there's no shared
+   strip background or divider line that could bleed into it. */
 .kpi-strip {
   display: grid;
   /* 135px -> 160px (Part: Dashboard Center readability pass round 2,
@@ -380,9 +399,15 @@ select, option {
      that -- shrinking the label text back down alone wasn't enough for
      labels this long. */
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
 }
 .kpi-cell {
-  background: var(--surface);
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 4px);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
   /* Back to the original, denser padding (Part: Dashboard Center
      readability pass round 2, 2026-10-22, explicit user request — "the
      goal is to make it small, clean... not make it bigger"). The previous
@@ -395,18 +420,7 @@ select, option {
      tab row centered separately above). */
   text-align: center;
   color: inherit;
-  border: none;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
   min-width: 0;
-}
-/* `*`, not `.kpi-cell` — some callers (e.g. social-media/page.tsx) wrap
-   StatTile in a Link, making the Link the actual grid item/last-child;
-   these must apply to whichever element that is, not the nested .kpi-cell
-   div one level in. */
-.kpi-strip > *:last-child {
-  border-right: none;
-  border-bottom: none;
 }
 .kpi-cell-interactive {
   cursor: pointer;
@@ -414,7 +428,10 @@ select, option {
 }
 @media (hover: hover) {
   .kpi-cell-interactive:hover {
-    background: var(--surface-raised);
+    /* --glass-tint-raised, not the opaque --surface-raised (Part: full iOS
+       26 theme) — an opaque hover fill would hide the backdrop-filter blur
+       behind it, flashing from translucent glass to a solid chip. */
+    background: var(--glass-tint-raised);
   }
 }
 .kpi-cell-active {
@@ -451,56 +468,42 @@ select, option {
   color: var(--ink-muted);
 }
 
-/* No hover lift/shadow (Part: full UI redesign per UI.md, 2026-10-23) — the
-   spec's only hover affordance anywhere is a flat light-gray background
-   (Section 7); it never lifts or glows a card or button. --accent-contrast
-   is now plain white in both themes (the brand blue doesn't change hue
-   between light/dark), so the old per-theme text-contrast-fix rule that
-   used to live here is no longer needed — every `text-white` on
-   `bg-accent`/`bg-primary` is already correct via Tailwind's own class. */
+/* Gentle lift on hover (Part: full iOS 26 theme) — Apple's tactile language
+   for a tappable card/row is a soft spring lift, not a flat background
+   swap. Pairs with Button's existing hover:scale so the whole app shares
+   one press/lift feel. Respects the global reduced-motion override below. */
 .card-interactive {
-  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  transition: transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
 }
-.card-interactive:hover {
-  background: var(--surface-raised);
-  border-color: rgb(var(--accent-rgb) / 0.35);
+@media (hover: hover) {
+  .card-interactive:hover {
+    background: var(--glass-tint-raised);
+    border-color: rgb(var(--accent-rgb) / 0.35);
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--shadow-lg);
+  }
 }
 
-/* Nav tree connectors — the real "roots" (Part: nav panel fix, 2026-10-19).
-   The first pass misread the reference as ambient flowing background lines
-   (see git history); zooming into the image the user actually meant
-   (0NUYrpkNRYpyylofL.avif, a "Hynex" dashboard) showed something much more
-   literal: a plain tree-view connector — each group's existing vertical
-   `border-l` trunk (sidebar-nav.tsx's `border-l border-[var(--line)] pl-2`
-   wrapper, already present before this pass) gets a short horizontal tick
-   reaching from that trunk into each row, like a file explorer's branch
-   lines. `.nav-tick` goes on the wrapper div/Link around each grouped nav
-   link; `left: -8px` cancels exactly the wrapper's own `pl-2` (8px) so the
-   tick's right edge lands on the row's icon/label start, and `top: 50%`
-   centers it regardless of row height (top-level group rows are py-2,
-   nested child rows are py-1.5). Not scoped to dark mode — this is a
-   structural nav affordance, not a color effect, so it suits both themes. */
+/* .nav-tick's file-explorer-style tree connector (Part: nav panel fix,
+   2026-10-19) is a literal Windows/file-tree affordance — iOS navigation
+   never draws branch lines off a trunk, so it's turned off outright for
+   the iOS 26 theme (Part: full iOS 26 theme) rather than recolored. The
+   class stays on its markup (sidebar-nav.tsx) so `position: relative` on
+   the wrapper is harmless if anything else ever depends on it, but the
+   pseudo-element itself renders nothing now. */
 .nav-tick {
   position: relative;
 }
 .nav-tick::before {
-  content: "";
-  position: absolute;
-  left: -8px;
-  top: 50%;
-  width: 8px;
-  height: 1px;
-  background: var(--line);
+  content: none;
 }
 
-/* Selected item in the views/folder pane (Part: full UI redesign per
-   UI.md, 2026-10-23, Section 6.4) — replaces the old glowing gradient pill
-   with the spec's own specific rule for THIS component: "background
-   #E6E6E6, text weight bumps up" — flat, no fill color, no left bar (the
-   rail's own active workspace uses the spec's separate 3px-left-bar rule
-   instead, Section 6.2 — handled directly in sidebar-nav.tsx's renderRail,
-   not through this class). Same rule in both themes; dark mode's
-   --selected-bg is its own Fluent-neutral value, not derived from --line. */
+/* Selected item in the nav/views pane — --selected-bg is now an
+   accent-tinted glass value (Part: full iOS 26 theme), matching how iOS
+   highlights a selected list/sidebar row: a soft systemBlue tint, not a
+   flat gray chip. Same rule in both themes; each theme's --selected-bg is
+   its own value (see the palette block at the top of this file), not
+   derived from --line. */
 .sidebar-nav-active {
   background-color: var(--selected-bg) !important;
   color: var(--ink) !important;

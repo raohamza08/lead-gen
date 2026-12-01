@@ -57,7 +57,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     // lift feel like one consistent motion language instead of one-off
     // flourishes; subtle enough (1.5%) that it doesn't read as bouncy on
     // dense UI like table-row action buttons.
-    const classes = `relative inline-flex shrink-0 items-center justify-center rounded-lg font-medium transition-all duration-fast ease-standard hover:scale-[1.015] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100 disabled:active:scale-100 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`;
+    // rounded-full, not rounded-lg (Part: full iOS 26 theme) — Apple's
+    // capsule/pill button shape, the single most recognizable iOS control
+    // silhouette. Every size in SIZE_CLASSES already uses enough vertical
+    // padding to read as a true pill rather than a stadium-ish rectangle.
+    const classes = `relative inline-flex shrink-0 items-center justify-center rounded-full font-medium transition-all duration-fast ease-standard hover:scale-[1.015] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:scale-100 disabled:active:scale-100 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`;
 
     if (asChild) {
       // Radix Slot requires exactly one child element with nothing wrapped

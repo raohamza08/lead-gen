@@ -32,30 +32,31 @@ const config: Config = {
         border: "rgb(var(--ink-rgb) / <alpha-value>)",
       },
       fontFamily: {
-        // Segoe UI stack (Part: full UI redesign per UI.md, 2026-10-23,
-        // Section 3) — replaces the previous premium theme's General Sans.
-        // Segoe UI itself isn't web-licensed outside Windows, hence the
-        // spec's own suggested substitutes as fallbacks before the generic
-        // sans-serif stack.
-        sans: ["Segoe UI", "Segoe UI Web (West European)", "-apple-system", "BlinkMacSystemFont", "Roboto", "Helvetica Neue", "Inter", "sans-serif"],
+        // -apple-system first (Part: full iOS 26 theme) — real San Francisco
+        // on macOS/iOS. Inter (loaded via Google Fonts in app/layout.tsx) is
+        // the actual rendered fallback for this team's Windows machines —
+        // the closest freely-licensed match to SF Pro's proportions, not a
+        // silent fallthrough to the OS's default UI font.
+        sans: ["-apple-system", "BlinkMacSystemFont", "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", "Roboto", "Helvetica Neue", "sans-serif"],
         mono: ["ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
-      // Spec Section 5: "almost everything uses 4px border radius... Nothing
-      // uses large/pill radii except circular avatars (border-radius: 50%)
-      // and circular icon buttons." Overriding Tailwind's own scale rather
-      // than touching every one of the hundreds of existing `rounded-md`/
-      // `rounded-lg` utility classes across every page — `rounded-full` is
-      // deliberately left at Tailwind's default (9999px) since the spec
-      // explicitly keeps that one case pill/circular.
+      // iOS 26 "continuous corner" scale (Part: full iOS 26 theme) — large,
+      // friendly radii, the opposite direction from the previous Outlook
+      // pass's uniform 4px. Overriding Tailwind's own scale rather than
+      // touching every one of the hundreds of existing `rounded-md`/
+      // `rounded-lg` utility classes across every page — same low-risk,
+      // high-leverage trick as every theme pass before this one.
+      // `rounded-full` stays Tailwind's default (9999px) for genuine
+      // pill/circular cases (Button, avatars).
       borderRadius: {
         none: "0px",
-        sm: "4px",
-        DEFAULT: "4px",
-        md: "4px",
-        lg: "4px",
-        xl: "4px",
-        "2xl": "4px",
-        "3xl": "4px",
+        sm: "10px",
+        DEFAULT: "14px",
+        md: "14px",
+        lg: "18px",
+        xl: "22px",
+        "2xl": "28px",
+        "3xl": "34px",
       },
       // Typography scale (Part: UI/UX Redesign, 2026-09-01) — names sizes
       // already in production use rather than inventing new ones, so this is

@@ -79,10 +79,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
-        {/* No webfont link needed (Part: full UI redesign per UI.md,
-            2026-10-23) — Segoe UI is a system font on Windows; everywhere
-            else falls through to tailwind.config.ts's fontFamily.sans
-            system-font fallback stack. */}
+        {/* Inter, loaded here (Part: full iOS 26 theme) — -apple-system
+            (tailwind.config.ts's fontFamily.sans) yields real San Francisco
+            on macOS/iOS, but resolves to nothing on Windows Chrome, where
+            most of this team works (see dev-env notes). Inter is the
+            closest freely-licensed match to SF Pro's proportions, so it's
+            an actual rendered font there instead of a silent fallthrough to
+            the OS default UI font. */}
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+        />
       </head>
       <body className="min-h-screen font-sans antialiased">{children}</body>
     </html>
