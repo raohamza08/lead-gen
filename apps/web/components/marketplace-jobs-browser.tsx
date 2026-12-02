@@ -37,39 +37,7 @@ interface ClientInsights {
   workHistorySampleSize?: number;
 }
 
-interface FreelancerProfile {
-  id: string;
-  name: string;
-  niche: string;
-  active: boolean;
-}
-
 const JUST_POSTED_WINDOW_MIN = 60;
-/** Confirmed against real production niches (Part: profile-matching fix,
- *  2026-10-23, explicit bug report — a web-dev job was suggested to a
- *  graphic designer). Freelancer niches are written as taglines
- *  ("Senior Graphic Designer | Canva, Photoshop & Visual Branding
- *  Expert"), and "expert"/"specialist"/"senior"/"professional"/
- *  "experienced" show up as filler in most of them regardless of actual
- *  trade — 5 of the 18 real profiles in this org contain "expert" alone.
- *  Job titles use the exact same filler words just as often, so without
- *  stripping them a web-dev job can out-score the correct web developer
- *  by coincidentally matching a designer's leftover "senior"/"expert"
- *  instead of anything specialty-specific. */
-const STOPWORDS = new Set([
-  "and",
-  "the",
-  "for",
-  "with",
-  "development",
-  "design",
-  "services",
-  "expert",
-  "specialist",
-  "senior",
-  "professional",
-  "experienced",
-]);
 const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 const POSTED_WITHIN_OPTIONS: { value: string; label: string; hours?: number }[] = [
   { value: "any", label: "Any time" },
@@ -100,37 +68,6 @@ function timeAgoLabel(iso: string): string {
   const h = m / 60;
   if (h < 24) return `${Math.floor(h)}h ago`;
   return `${Math.floor(h / 24)}d ago`;
-}
-
-function jobHaystack(job: MarketplaceJob): string {
-  return [job.title, job.category ?? "", job.subcategory ?? "", ...job.skills.map((s) => s.prettyName)].join(" ").toLowerCase();
-}
-
-function nicheWordList(niche: string): string[] {
-  return niche.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOPWORDS.has(w));
-}
-
-/** Group jobs by which freelancer profile they're recommended for (Part:
- *  Marketplace Jobs grouping, 2026-10-23) -- applied to whatever single page
- *  of results is currently loaded, same as before; this is a convenience
- *  secondary grouping, not part of the real server-side filter/pagination
- *  (see MarketJobsSearchQuery for that). */
-function categorizeByProfile(jobs: MarketplaceJob[], profiles: FreelancerProfile[]): { label: string; jobs: MarketplaceJob[] }[] {
-  if (profiles.length === 0) return [{ label: "Jobs", jobs }];
-
-  const buckets = new Map<string, MarketplaceJob[]>();
-  for (const p of profiles) buckets.set(p.id, []);
-  buckets.set("other", []);
-
-  for (const job of jobs) {
-    const match = matchProfile(job, profiles);
-    buckets.get(match ? match.profile.id : "other")!.push(job);
-  }
-
-  return [
-    ...profiles.map((p) => ({ label: `Jobs for ${p.name}`, jobs: buckets.get(p.id)! })),
-    { label: "Other", jobs: buckets.get("other")! },
-  ].filter((g) => g.jobs.length > 0);
 }
 
 /** Upwork's real public job-posting URL (Part: "copy job link" fix,
@@ -166,22 +103,6 @@ function buildExtractedJobPayload(job: MarketplaceJob) {
   };
 }
 
-function matchProfile(job: MarketplaceJob, profiles: FreelancerProfile[]): { profile: FreelancerProfile; matchedWords: string[] } | null {
-  const haystack = jobHaystack(job);
-  let best: { profile: FreelancerProfile; score: number; matchedWords: string[] } | null = null;
-  for (const profile of profiles) {
-    const words = nicheWordList(profile.niche);
-    if (words.length === 0) continue;
-    const matchedWords = words.filter((w) => haystack.includes(w));
-    if (matchedWords.length === 0) continue;
-    const score = matchedWords.length / words.length;
-    if (!best || score > best.score || (score === best.score && matchedWords.length > best.matchedWords.length)) {
-      best = { profile, score, matchedWords };
-    }
-  }
-  return best ? { profile: best.profile, matchedWords: best.matchedWords } : null;
-}
-
 function Badge({ children, tone }: { children: React.ReactNode; tone?: "accent" | "good" | "bad" | "neutral" }) {
   const cls =
     tone === "accent"
@@ -194,9 +115,8 @@ function Badge({ children, tone }: { children: React.ReactNode; tone?: "accent" 
   return <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${cls}`}>{children}</span>;
 }
 
-function JobRow({ job, profiles, onOpen }: { job: MarketplaceJob; profiles: FreelancerProfile[]; onOpen: () => void }) {
+function JobRow({ job, onOpen }: { job: MarketplaceJob; onOpen: () => void }) {
   const justPosted = minutesAgo(job.publishedDateTime) <= JUST_POSTED_WINDOW_MIN;
-  const match = matchProfile(job, profiles);
   return (
     <RecordRow
       onClick={onOpen}
@@ -220,7 +140,6 @@ function JobRow({ job, profiles, onOpen }: { job: MarketplaceJob; profiles: Free
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge>Upwork</Badge>
             {justPosted && <Badge tone="accent">New</Badge>}
-            {match && <Badge tone="good">Apply as {match.profile.name}</Badge>}
             <Badge>{job.jobType === "HOURLY" ? "Hourly" : "Fixed price"}</Badge>
             {job.budgetDisplay && <Badge>{job.budgetDisplay}</Badge>}
             {job.experienceLevel && <Badge>{job.experienceLevel}</Badge>}
@@ -238,10 +157,9 @@ function JobRow({ job, profiles, onOpen }: { job: MarketplaceJob; profiles: Free
   );
 }
 
-function JobDetail({ job, profiles }: { job: MarketplaceJob; profiles: FreelancerProfile[] }) {
+function JobDetail({ job }: { job: MarketplaceJob }) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
-  const match = matchProfile(job, profiles);
   const url = jobUrl(job);
 
   const insightsQuery = useQuery({
@@ -295,19 +213,6 @@ function JobDetail({ job, profiles }: { job: MarketplaceJob; profiles: Freelance
           </span>
         )}
       </div>
-
-      {match && (
-        <div className="min-w-0 rounded-lg border border-accent/30 bg-accent/10 px-3.5 py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-accent">Recommended profile to apply from</p>
-          <p className="mt-1 break-words text-sm font-medium text-ink">{match.profile.name}</p>
-          <p className="break-words text-xs text-ink/55">
-            Niche: {match.profile.niche} · matched on {match.matchedWords.join(", ")}
-          </p>
-        </div>
-      )}
-      {!match && profiles.length > 0 && (
-        <p className="text-xs text-ink/45">No freelancer profile&apos;s niche matches this job closely — review manually before applying.</p>
-      )}
 
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge>Upwork</Badge>
@@ -657,7 +562,6 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
   const [enterpriseOnly, setEnterpriseOnly] = useState(Boolean(enterpriseOnlyLocked));
   const [minClientHires, setMinClientHires] = useState("");
   const [maxApplicants, setMaxApplicants] = useState("");
-  const [profileFilter, setProfileFilter] = useState("all");
   const [sortBy, setSortBy] = useState<NonNullable<MarketJobsSearchQuery["sortBy"]>>("NEWEST");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -724,26 +628,7 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
     setPage(1);
   }
 
-  const profilesQuery = useQuery({
-    queryKey: ["upwork-freelancer-profiles-for-jobs"],
-    queryFn: () => api.getUpworkFreelancerProfiles() as Promise<FreelancerProfile[]>,
-    enabled: connected,
-    retry: false,
-    throwOnError: false,
-  });
-  const activeProfiles = useMemo(() => (profilesQuery.data ?? []).filter((p) => p.active && p.niche.trim()), [profilesQuery.data]);
-
   const pageJobs = result?.jobs ?? [];
-  const profileFiltered = useMemo(() => {
-    if (profileFilter === "all") return pageJobs;
-    return pageJobs.filter((j) => {
-      const match = matchProfile(j, activeProfiles);
-      if (profileFilter === "recommended") return match != null;
-      return match?.profile.id === profileFilter;
-    });
-  }, [pageJobs, profileFilter, activeProfiles]);
-
-  const groups = useMemo(() => categorizeByProfile(profileFiltered, activeProfiles), [profileFiltered, activeProfiles]);
   const appliedCount = pageJobs.filter((j) => j.applied).length;
   const openJob = pageJobs.find((j) => j.id === openJobId) ?? null;
 
@@ -761,7 +646,6 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
     (!enterpriseOnlyLocked && enterpriseOnly) ||
     minClientHires.trim() !== "" ||
     maxApplicants.trim() !== "" ||
-    profileFilter !== "all" ||
     !paymentVerifiedOnly;
 
   function clearFilters() {
@@ -781,7 +665,6 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
     setEnterpriseOnly(Boolean(enterpriseOnlyLocked));
     setMinClientHires("");
     setMaxApplicants("");
-    setProfileFilter("all");
     resetToFirstPage();
   }
 
@@ -1043,24 +926,6 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
               />
             </div>
           </FilterSection>
-
-          {activeProfiles.length > 0 && (
-            <FilterSection title="Freelancer profile match">
-              <select
-                value={profileFilter}
-                onChange={(e) => setProfileFilter(e.target.value)}
-                className="h-8 w-full min-w-0 rounded-md border border-[var(--line)] bg-transparent px-2 text-xs"
-              >
-                <option value="all">Any profile</option>
-                <option value="recommended">Preferred by any profile</option>
-                {activeProfiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    Preferred by {p.name}
-                  </option>
-                ))}
-              </select>
-            </FilterSection>
-          )}
         </aside>
 
         <div className="flex min-w-0 flex-col gap-6">
@@ -1096,17 +961,14 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
             {jobsQuery.isLoading && <p className="text-sm text-ink/55">Loading…</p>}
             {jobsQuery.error && <p className="text-sm text-bad">{(jobsQuery.error as Error).message}</p>}
             {result && pageJobs.length === 0 && <p className="text-sm text-ink/55">No jobs match this search/filters.</p>}
-          </SectionCard>
-
-          {groups.map(({ label, jobs: groupJobs }) => (
-            <SectionCard key={label} title={label}>
+            {pageJobs.length > 0 && (
               <div className="flex min-w-0 flex-col gap-2">
-                {groupJobs.map((job) => (
-                  <JobRow key={job.id} job={job} profiles={activeProfiles} onOpen={() => setOpenJobId(job.id)} />
+                {pageJobs.map((job) => (
+                  <JobRow key={job.id} job={job} onOpen={() => setOpenJobId(job.id)} />
                 ))}
               </div>
-            </SectionCard>
-          ))}
+            )}
+          </SectionCard>
 
           {result && result.total > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] px-3.5 py-2.5">
@@ -1153,7 +1015,7 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
       </div>
 
       <Modal open={Boolean(openJob)} onOpenChange={(open) => !open && setOpenJobId(null)} variant="drawer-right" title={openJob?.title ?? "Job"} contentClassName="w-full max-w-xl">
-        {openJob && <JobDetail job={openJob} profiles={activeProfiles} />}
+        {openJob && <JobDetail job={openJob} />}
       </Modal>
     </div>
   );
