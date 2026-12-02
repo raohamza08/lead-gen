@@ -1073,7 +1073,20 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
         </div>
       </div>
 
-      <Modal open={Boolean(openJob)} onOpenChange={(open) => !open && setOpenJobId(null)} variant="drawer-right" title={openJob?.title ?? "Job"} contentClassName="w-full max-w-xl">
+      {/* Wider + a much lighter backdrop than the shared Modal default (Part:
+          "rest of the screen useless and faded" fix, 2026-12-02, explicit
+          user report) -- this panel is read-and-decide reference material
+          someone keeps glancing at the list behind while open, not a
+          committed action like a compose/confirm dialog, so it shouldn't
+          dim the page the same way those do. */}
+      <Modal
+        open={Boolean(openJob)}
+        onOpenChange={(open) => !open && setOpenJobId(null)}
+        variant="drawer-right"
+        title={openJob?.title ?? "Job"}
+        contentClassName="w-full max-w-2xl"
+        overlayClassName="fixed inset-0 z-40 bg-ink/10"
+      >
         {openJob && <JobDetail job={openJob} />}
       </Modal>
     </div>

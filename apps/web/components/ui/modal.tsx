@@ -20,6 +20,7 @@ export function Modal({
   title,
   contentClassName,
   bodyClassName,
+  overlayClassName,
   children,
 }: {
   open: boolean;
@@ -35,6 +36,14 @@ export function Modal({
    *  className string order. Defaults to `w-full max-w-lg` when omitted. */
   contentClassName?: string;
   bodyClassName?: string;
+  /** Replaces (not appends to) the default backdrop (Part: Job Detail panel
+   *  "faded background" fix, 2026-12-02, explicit user report — a heavy
+   *  `bg-ink/40` dim behind a reference/detail drawer felt like it made
+   *  "the rest of the screen useless"). Left undefined everywhere else in
+   *  the app on purpose — a real committed-action dialog (compose, confirm)
+   *  should still dim the background; this is only for drawers that are
+   *  closer to a reference panel than a blocking action. */
+  overlayClassName?: string;
   children: ReactNode;
 }) {
   const isDrawer = variant === "drawer-right";
@@ -49,7 +58,7 @@ export function Modal({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="modal-overlay fixed inset-0 z-40 bg-ink/40 backdrop-blur-[1px]" />
+        <DialogPrimitive.Overlay className={overlayClassName ?? "modal-overlay fixed inset-0 z-40 bg-ink/40 backdrop-blur-[1px]"} />
         <DialogPrimitive.Content className={`${structuralClasses} ${contentClassName ?? "w-full max-w-lg"}`}>
           {title && (
             <div className={`flex items-center justify-between ${isDrawer ? "border-b border-[var(--line)] px-5 py-4" : "mb-4"}`}>
