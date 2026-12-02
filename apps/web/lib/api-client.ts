@@ -49,6 +49,56 @@ export interface MarketJobsRangeFilter {
   to?: string;
 }
 
+/** A single keyword/phrase found in real job titles or descriptions (Part:
+ *  Keyword Research detail pass, 2026-12-02, explicit user request — "go
+ *  more in detail so that i can get the exact keywords clients are
+ *  searching for"). `trend` compares this window's count against the
+ *  immediately preceding equal-length window; `sampleTitles` are REAL
+ *  postings that used this exact word/phrase, not a generated example. */
+export interface KeywordResearchTerm {
+  label: string;
+  count: number;
+  previousCount: number;
+  trend: "new" | "up" | "down" | "flat";
+  avgApplicants: number | null;
+  sampleTitles: string[];
+}
+
+export interface KeywordResearchTrigram {
+  label: string;
+  count: number;
+  sampleTitles: string[];
+}
+
+export interface KeywordResearchSkill extends KeywordResearchTerm {
+  prettyLabel: string;
+  avgFixedBudget: number | null;
+  avgHourlyRate: number | null;
+}
+
+export interface KeywordResearchSkillPair {
+  a: string;
+  b: string;
+  count: number;
+}
+
+export interface KeywordResearchNiche {
+  key: string;
+  label: string;
+  jobCount: number;
+  previousJobCount: number;
+  jobCountChangePct: number | null;
+  oldestPostingCovered: string | null;
+  suggestedTitle: string | null;
+  titleKeywords: KeywordResearchTerm[];
+  titlePhrases: KeywordResearchTerm[];
+  titleTrigrams: KeywordResearchTrigram[];
+  descriptionKeywords: { label: string; count: number }[];
+  descriptionPhrases: { label: string; count: number }[];
+  skills: KeywordResearchSkill[];
+  skillPairs: KeywordResearchSkillPair[];
+}
+
 /** Shared by both the live on-demand search (getUpworkApiMarketplaceJobs)
  *  and the synced-table search (searchMarketJobs) below — same job shape
  *  either way, since both ultimately read the same real Upwork fields (Part:
@@ -1181,16 +1231,7 @@ export const api = {
     request<{
       rangeFrom: string;
       rangeTo: string;
-      niches: {
-        key: string;
-        label: string;
-        jobCount: number;
-        oldestPostingCovered: string | null;
-        topTitleKeywords: { label: string; count: number }[];
-        topTitlePhrases: { label: string; count: number }[];
-        topSkills: { label: string; count: number }[];
-        suggestedTitle: string | null;
-      }[];
+      niches: KeywordResearchNiche[];
     }>(`/upwork-api/market-jobs/keyword-research${marketJobsRangeQS(filter)}`, { headers: jobMarketUnlockHeaders() }),
   getMarketJobsRecent: (filter?: MarketJobsRangeFilter, limit?: number) =>
     request<

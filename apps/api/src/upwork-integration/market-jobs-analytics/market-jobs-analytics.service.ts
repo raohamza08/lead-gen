@@ -61,6 +61,87 @@ function bigramsOf(words: string[]): string[] {
   return out;
 }
 
+/** 3-word phrases (Part: Keyword Research detail pass, 2026-12-02, explicit
+ *  user request — "exact keywords clients are searching for") -- a trigram
+ *  like "shopify store setup" is a far more literal, copy-into-your-profile
+ *  phrase than either a single word or a 2-word phrase alone, closer to
+ *  what someone actually types into Upwork's own search box. */
+function trigramsOf(words: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length - 2; i++) out.push(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
+  return out;
+}
+
+/** Every unique unordered pair of skills tagged on the same posting (Part:
+ *  Keyword Research detail pass, 2026-12-02) -- "what gets requested
+ *  TOGETHER," not just individually, which is what actually matters for
+ *  deciding which skills to list side by side on a profile. Sorted so
+ *  (a,b) and (b,a) collapse into the same key. */
+function skillPairsOf(skills: string[]): [string, string][] {
+  const unique = [...new Set(skills)].sort();
+  const out: [string, string][] = [];
+  for (let i = 0; i < unique.length; i++) {
+    for (let j = i + 1; j < unique.length; j++) out.push([unique[i], unique[j]]);
+  }
+  return out;
+}
+
+type Trend = "new" | "up" | "down" | "flat";
+
+/** >=15% swing counts as a real move, not sampling noise on modest counts
+ *  (Part: Keyword Research detail pass, 2026-12-02). */
+function trendOf(current: number, previous: number): Trend {
+  if (previous === 0) return current > 0 ? "new" : "flat";
+  if (current >= previous * 1.15) return "up";
+  if (current <= previous * 0.85) return "down";
+  return "flat";
+}
+
+/** Running accumulator for one keyword/phrase/skill bucket -- counts plus
+ *  just enough extra signal (avg proposals, a few real sample titles) to
+ *  turn "this word appears often" into "this word appears often, draws N
+ *  proposals on average, and here's what a real posting using it looks
+ *  like" (Part: Keyword Research detail pass, 2026-12-02, explicit user
+ *  request for something that "helps me in a more better way" than a bare
+ *  frequency count). */
+interface Accumulator {
+  count: number;
+  applicantSum: number;
+  applicantN: number;
+  fixedSum: number;
+  fixedN: number;
+  hourlySum: number;
+  hourlyN: number;
+  sampleTitles: string[];
+}
+
+function newAccumulator(): Accumulator {
+  return { count: 0, applicantSum: 0, applicantN: 0, fixedSum: 0, fixedN: 0, hourlySum: 0, hourlyN: 0, sampleTitles: [] };
+}
+
+function bump(
+  map: Map<string, Accumulator>,
+  key: string,
+  row: { title: string; totalApplicants: number | null; pricingType: string; fixedAmountValue: number | null; hourlyBudgetMinValue: number | null; hourlyBudgetMaxValue: number | null },
+): void {
+  const acc = map.get(key) ?? newAccumulator();
+  acc.count++;
+  if (row.totalApplicants != null) {
+    acc.applicantSum += row.totalApplicants;
+    acc.applicantN++;
+  }
+  if (row.pricingType === "FIXED" && row.fixedAmountValue != null) {
+    acc.fixedSum += row.fixedAmountValue;
+    acc.fixedN++;
+  }
+  if (row.pricingType === "HOURLY" && row.hourlyBudgetMinValue != null && row.hourlyBudgetMaxValue != null) {
+    acc.hourlySum += (row.hourlyBudgetMinValue + row.hourlyBudgetMaxValue) / 2;
+    acc.hourlyN++;
+  }
+  if (acc.sampleTitles.length < 3 && !acc.sampleTitles.includes(row.title)) acc.sampleTitles.push(row.title);
+  map.set(key, acc);
+}
+
 /** Common acronyms that should stay all-caps rather than Title-Case'd --
  *  without this, "api integration" renders as "Api Integration" instead of
  *  "API Integration", which looks like a typo in a profile-title
@@ -212,65 +293,198 @@ export class MarketJobsAnalyticsService {
   /**
    * Per-niche keyword/skill research (Part: Job Market Keyword Research,
    * 2026-12-02, explicit user request to make the one-off chat analysis a
-   * permanent, auto-refreshing dashboard section rather than a frozen
-   * report). For each of NICHE_DEFINITIONS' agency-defined buckets: the
-   * most frequent single words and two-word phrases in real job TITLES
-   * (what Upwork's own search weighs most heavily when matching a
-   * freelancer profile), the most frequently TAGGED skills (an exact,
-   * non-NLP signal straight from the posting's own skills[] field), and a
-   * suggested profile-title fragment built directly from those two live
-   * signals -- never a hardcoded opinion, so it moves as the underlying
-   * data does, satisfying "update hota rahay jesay new data aye."
+   * permanent, auto-refreshing dashboard section; deepened same day, second
+   * explicit request — "go more in detail so that i can get the exact
+   * keywords clients are searching for... helps me in refining my
+   * profiles"). For each of NICHE_DEFINITIONS' agency-defined buckets:
+   *
+   * - Title keywords/phrases/trigrams (single words, 2-word, 3-word) --
+   *   trigrams are the closest thing to a literal, copy-into-your-profile
+   *   phrase a client might actually search.
+   * - The same for DESCRIPTION text, not just titles -- clients spell out
+   *   exact tools/deliverables/pain points there that a title alone often
+   *   doesn't carry.
+   * - Tagged skills (exact, non-NLP, straight from the posting's own
+   *   skills[] field) plus which skills get requested TOGETHER on the same
+   *   posting (skillPairs) -- tells you not just what to list, but what to
+   *   list side by side.
+   * - Every keyword/phrase/skill carries: a trend vs. the immediately
+   *   preceding equal-length window (new/up/down/flat), average proposal
+   *   count (a rough competition signal), and skills additionally carry
+   *   average fixed-project and hourly-rate figures when known.
+   * - A few REAL sample titles per keyword/phrase -- seeing actual client
+   *   language, not just an extracted fragment, is what makes this
+   *   "exact," not approximate.
    */
   async getKeywordResearch(orgId: string, query: MarketJobsAnalyticsQuery) {
     const { from, to } = resolveMarketJobsRange(query.range ?? "ALL_TIME", new Date(), query.from, query.to);
+    // Immediately preceding window of the same length -- the trend baseline.
+    // A plain previous-period comparison, not a calendar concept, matching
+    // this whole module's existing "trailing window" semantics.
+    const spanMs = to.getTime() - from.getTime();
+    const prevFrom = new Date(from.getTime() - spanMs);
+    const prevTo = from;
 
-    const topN = <T>(map: Map<T, number>, n: number) =>
+    type Row = {
+      title: string;
+      description: string;
+      skills: string[];
+      totalApplicants: number | null;
+      pricingType: string;
+      fixedAmountValue: number | null;
+      hourlyBudgetMinValue: number | null;
+      hourlyBudgetMaxValue: number | null;
+      publishedDateTime: Date;
+    };
+
+    const buildStat = (label: string, acc: Accumulator, prevCount: number) => ({
+      label,
+      count: acc.count,
+      previousCount: prevCount,
+      trend: trendOf(acc.count, prevCount) as Trend,
+      avgApplicants: acc.applicantN ? Math.round((acc.applicantSum / acc.applicantN) * 10) / 10 : null,
+      sampleTitles: acc.sampleTitles,
+    });
+
+    const topAcc = (map: Map<string, Accumulator>, prevCounts: Map<string, number>, n: number) =>
       [...map.entries()]
-        .sort(([, a], [, b]) => b - a)
+        .sort(([, a], [, b]) => b.count - a.count)
         .slice(0, n)
-        .map(([label, count]) => ({ label, count }));
+        .map(([label, acc]) => buildStat(label, acc, prevCounts.get(label) ?? 0));
+
+    const simpleCounts = (rows: { title: string; skills: string[] }[]) => {
+      const words = new Map<string, number>();
+      const phrases = new Map<string, number>();
+      const skills = new Map<string, number>();
+      for (const r of rows) {
+        const w = tokenizeText(r.title);
+        for (const x of w) words.set(x, (words.get(x) ?? 0) + 1);
+        for (const b of bigramsOf(w)) phrases.set(b, (phrases.get(b) ?? 0) + 1);
+        for (const s of r.skills) skills.set(s, (skills.get(s) ?? 0) + 1);
+      }
+      return { words, phrases, skills };
+    };
 
     const niches = await Promise.all(
       NICHE_DEFINITIONS.map(async (niche) => {
-        const rows = await this.prisma.upworkMarketJobPosting.findMany({
-          where: { orgId, subcategory: { in: niche.subcategories }, publishedDateTime: { gte: from, lte: to } },
-          select: { title: true, skills: true, publishedDateTime: true },
-        });
+        const [rows, prevRows] = await Promise.all([
+          this.prisma.upworkMarketJobPosting.findMany({
+            where: { orgId, subcategory: { in: niche.subcategories }, publishedDateTime: { gte: from, lte: to } },
+            select: {
+              title: true,
+              description: true,
+              skills: true,
+              totalApplicants: true,
+              pricingType: true,
+              fixedAmountValue: true,
+              hourlyBudgetMinValue: true,
+              hourlyBudgetMaxValue: true,
+              publishedDateTime: true,
+            },
+          }) as Promise<Row[]>,
+          // Lighter select -- only enough to build the trend baseline, not
+          // a second full enrichment pass.
+          this.prisma.upworkMarketJobPosting.findMany({
+            where: { orgId, subcategory: { in: niche.subcategories }, publishedDateTime: { gte: prevFrom, lt: prevTo } },
+            select: { title: true, skills: true },
+          }),
+        ]);
 
-        const titleWords = new Map<string, number>();
-        const titlePhrases = new Map<string, number>();
-        const skills = new Map<string, number>();
+        const titleWordAcc = new Map<string, Accumulator>();
+        const titlePhraseAcc = new Map<string, Accumulator>();
+        const titleTrigramAcc = new Map<string, Accumulator>();
+        const descWords = new Map<string, number>();
+        const descPhrases = new Map<string, number>();
+        const skillAcc = new Map<string, Accumulator>();
+        const skillPairCounts = new Map<string, number>();
         let oldest: Date | null = null;
 
         for (const r of rows) {
-          const words = tokenizeText(r.title);
-          for (const w of words) titleWords.set(w, (titleWords.get(w) ?? 0) + 1);
-          for (const b of bigramsOf(words)) titlePhrases.set(b, (titlePhrases.get(b) ?? 0) + 1);
-          for (const s of r.skills) skills.set(s, (skills.get(s) ?? 0) + 1);
+          const titleWords = tokenizeText(r.title);
+          for (const w of titleWords) bump(titleWordAcc, w, r);
+          for (const b of bigramsOf(titleWords)) bump(titlePhraseAcc, b, r);
+          for (const t of trigramsOf(titleWords)) bump(titleTrigramAcc, t, r);
+
+          const descWordsTokens = tokenizeText(r.description).slice(0, 400); // cap -- descriptions can run long, the first few hundred tokens already carry the real requirements
+          for (const w of descWordsTokens) descWords.set(w, (descWords.get(w) ?? 0) + 1);
+          for (const b of bigramsOf(descWordsTokens)) descPhrases.set(b, (descPhrases.get(b) ?? 0) + 1);
+
+          for (const s of r.skills) bump(skillAcc, s, r);
+          for (const [a, b] of skillPairsOf(r.skills)) {
+            const key = `${a}|${b}`;
+            skillPairCounts.set(key, (skillPairCounts.get(key) ?? 0) + 1);
+          }
+
           if (!oldest || r.publishedDateTime < oldest) oldest = r.publishedDateTime;
         }
 
-        const topPhrases = topN(titlePhrases, 10);
-        const topSkillsList = topN(skills, 15);
+        const prevSimple = simpleCounts(prevRows);
+        const prevSkillCounts = prevSimple.skills;
+
+        const topPhrases = topAcc(titlePhraseAcc, prevSimple.phrases, 15);
+        const topSkillsAcc = topAcc(skillAcc, prevSkillCounts, 20).map((s) => {
+          const acc = skillAcc.get(s.label)!;
+          return {
+            ...s,
+            prettyLabel: humanizeSkill(s.label),
+            avgFixedBudget: acc.fixedN ? Math.round(acc.fixedSum / acc.fixedN) : null,
+            avgHourlyRate: acc.hourlyN ? Math.round((acc.hourlySum / acc.hourlyN) * 10) / 10 : null,
+          };
+        });
+
+        const topSkillPairs = [...skillPairCounts.entries()]
+          .sort(([, a], [, b]) => b - a)
+          .slice(0, 15)
+          .map(([key, count]) => {
+            const [a, b] = key.split("|");
+            return { a: humanizeSkill(a), b: humanizeSkill(b), count };
+          });
+
+        const topTitleTrigrams = [...titleTrigramAcc.entries()]
+          .sort(([, a], [, b]) => b.count - a.count)
+          .slice(0, 10)
+          .map(([label, acc]) => ({ label, count: acc.count, sampleTitles: acc.sampleTitles }));
+
+        const topDescKeywords = [...descWords.entries()]
+          .sort(([, a], [, b]) => b - a)
+          .slice(0, 20)
+          .map(([label, count]) => ({ label, count }));
+        const topDescPhrases = [...descPhrases.entries()]
+          .sort(([, a], [, b]) => b - a)
+          .slice(0, 15)
+          .map(([label, count]) => ({ label, count }));
+
+        const previousJobCount = prevRows.length;
+        const jobCountChangePct = previousJobCount > 0 ? Math.round(((rows.length - previousJobCount) / previousJobCount) * 1000) / 10 : null;
+
         // Built live from whatever currently ranks highest -- never a fixed
         // string -- so this line genuinely changes if client language
         // shifts over time, which is the whole point of making this a
-        // dashboard section instead of a one-off chat answer.
+        // dashboard section instead of a one-off chat answer. Prefers a
+        // trigram when one exists (closer to real search phrasing) over a
+        // bigram.
         const suggestedTitle =
-          topPhrases.length > 0
-            ? `${capitalizeWords(topPhrases[0].label)}${topSkillsList[1] ? ` — ${humanizeSkill(topSkillsList[0]?.label)} & ${humanizeSkill(topSkillsList[1].label)}` : ""}`
-            : null;
+          topTitleTrigrams.length > 0
+            ? `${capitalizeWords(topTitleTrigrams[0].label)}${topSkillsAcc[0] ? ` — ${topSkillsAcc[0].prettyLabel}${topSkillsAcc[1] ? ` & ${topSkillsAcc[1].prettyLabel}` : ""}` : ""}`
+            : topPhrases.length > 0
+              ? `${capitalizeWords(topPhrases[0].label)}${topSkillsAcc[1] ? ` — ${topSkillsAcc[0]?.prettyLabel} & ${topSkillsAcc[1].prettyLabel}` : ""}`
+              : null;
 
         return {
           key: niche.key,
           label: niche.label,
           jobCount: rows.length,
+          previousJobCount,
+          jobCountChangePct,
           oldestPostingCovered: oldest,
-          topTitleKeywords: topN(titleWords, 15),
-          topTitlePhrases: topPhrases,
-          topSkills: topSkillsList,
           suggestedTitle,
+          titleKeywords: topAcc(titleWordAcc, prevSimple.words, 20),
+          titlePhrases: topPhrases,
+          titleTrigrams: topTitleTrigrams,
+          descriptionKeywords: topDescKeywords,
+          descriptionPhrases: topDescPhrases,
+          skills: topSkillsAcc,
+          skillPairs: topSkillPairs,
         };
       }),
     );

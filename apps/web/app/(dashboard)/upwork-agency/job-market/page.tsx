@@ -2,7 +2,15 @@
 
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getCurrentUser, MarketJobsRangeFilter, MarketJobsRangeName } from "../../../../lib/api-client";
+import {
+  api,
+  getCurrentUser,
+  MarketJobsRangeFilter,
+  MarketJobsRangeName,
+  KeywordResearchTerm,
+  KeywordResearchTrigram,
+  KeywordResearchSkill,
+} from "../../../../lib/api-client";
 import { JobMarketPasswordGate } from "../../../../components/job-market-password-gate";
 import {
   SectionCard,
@@ -57,6 +65,157 @@ export default function JobMarketAnalyticsPage() {
     <JobMarketPasswordGate>
       <JobMarketAnalyticsContent />
     </JobMarketPasswordGate>
+  );
+}
+
+/** Trend arrow for a KeywordResearchTerm/Skill (Part: Keyword Research
+ *  detail pass, 2026-12-02) -- silent on "flat" so the common case doesn't
+ *  clutter every row with a neutral dash. */
+function TrendBadge({ trend }: { trend: "new" | "up" | "down" | "flat" }) {
+  if (trend === "flat") return null;
+  if (trend === "new") return <span className="shrink-0 text-[10px] font-medium text-accent">New</span>;
+  return (
+    <span className={`shrink-0 text-[10px] font-medium ${trend === "up" ? "text-good" : "text-bad"}`}>
+      {trend === "up" ? "↑" : "↓"}
+    </span>
+  );
+}
+
+/** One keyword/phrase row -- the real point of "exact keywords" is seeing a
+ *  genuine sample title, not just an extracted fragment (Part: Keyword
+ *  Research detail pass, 2026-12-02, explicit user request). */
+function TermList({ title, items, limit = 8 }: { title: string; items: KeywordResearchTerm[]; limit?: number }) {
+  const [expanded, setExpanded] = useState(false);
+  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? items : items.slice(0, limit);
+  return (
+    <div className="min-w-0">
+      <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
+      <ul className="flex flex-col gap-1.5">
+        {visible.map((t) => (
+          <li key={t.label} className="flex min-w-0 items-start justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 truncate text-ink/80">{t.label}</span>
+                <TrendBadge trend={t.trend} />
+              </div>
+              {t.sampleTitles[0] && (
+                <div className="mt-0.5 truncate text-[10px] text-ink/40" title={t.sampleTitles.join(" · ")}>
+                  e.g. &ldquo;{t.sampleTitles[0]}&rdquo;
+                </div>
+              )}
+            </div>
+            <div className="shrink-0 text-right">
+              <div className="tabular text-ink/70">{t.count}</div>
+              {t.avgApplicants != null && <div className="text-[10px] text-ink/40">{t.avgApplicants} avg. proposals</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {items.length > limit && (
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
+          {expanded ? "Show less" : `Show all ${items.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TrigramList({ title, items, limit = 6 }: { title: string; items: KeywordResearchTrigram[]; limit?: number }) {
+  const [expanded, setExpanded] = useState(false);
+  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? items : items.slice(0, limit);
+  return (
+    <div className="min-w-0">
+      <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
+      <ul className="flex flex-col gap-1.5">
+        {visible.map((t) => (
+          <li key={t.label} className="min-w-0 text-xs">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-ink/80">{t.label}</span>
+              <span className="tabular shrink-0 text-ink/45">{t.count}</span>
+            </div>
+            {t.sampleTitles[0] && (
+              <div className="truncate text-[10px] text-ink/40" title={t.sampleTitles.join(" · ")}>
+                e.g. &ldquo;{t.sampleTitles[0]}&rdquo;
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {items.length > limit && (
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
+          {expanded ? "Show less" : `Show all ${items.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SkillList({ title, items, limit = 8 }: { title: string; items: KeywordResearchSkill[]; limit?: number }) {
+  const [expanded, setExpanded] = useState(false);
+  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? items : items.slice(0, limit);
+  return (
+    <div className="min-w-0">
+      <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
+      <ul className="flex flex-col gap-1.5">
+        {visible.map((s) => (
+          <li key={s.label} className="flex min-w-0 items-start justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 truncate text-ink/80">{s.prettyLabel}</span>
+                <TrendBadge trend={s.trend} />
+              </div>
+              {(s.avgFixedBudget != null || s.avgHourlyRate != null) && (
+                <div className="mt-0.5 truncate text-[10px] text-ink/40">
+                  {s.avgFixedBudget != null && `~$${s.avgFixedBudget} avg fixed`}
+                  {s.avgFixedBudget != null && s.avgHourlyRate != null && " · "}
+                  {s.avgHourlyRate != null && `~$${s.avgHourlyRate}/hr avg`}
+                </div>
+              )}
+            </div>
+            <div className="shrink-0 text-right">
+              <div className="tabular text-ink/70">{s.count}</div>
+              {s.avgApplicants != null && <div className="text-[10px] text-ink/40">{s.avgApplicants} avg. proposals</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {items.length > limit && (
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
+          {expanded ? "Show less" : `Show all ${items.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Description keywords/phrases get the plain, lighter-weight treatment
+ *  (no trend/sample-title enrichment -- see MarketJobsAnalyticsService.
+ *  getKeywordResearch's own docblock for why) since they're a supplementary
+ *  signal on top of the title-based lists above. */
+function PlainCountList({ title, items, limit = 8 }: { title: string; items: { label: string; count: number }[]; limit?: number }) {
+  const [expanded, setExpanded] = useState(false);
+  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? items : items.slice(0, limit);
+  return (
+    <div className="min-w-0">
+      <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
+      <ul className="flex flex-col gap-1">
+        {visible.map((item) => (
+          <li key={item.label} className="flex min-w-0 items-center justify-between gap-2 text-xs">
+            <span className="min-w-0 truncate text-ink/80">{item.label}</span>
+            <span className="tabular shrink-0 text-ink/45">{item.count}</span>
+          </li>
+        ))}
+      </ul>
+      {items.length > limit && (
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
+          {expanded ? "Show less" : `Show all ${items.length}`}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -413,17 +572,29 @@ function JobMarketAnalyticsContent() {
 
       <SectionCard
         title="Keyword & skill research by niche"
-        subtitle="What clients actually type in job titles and tag as required skills — the basis for what to put in your Upwork profile title and skills list. Updates automatically as new postings sync in."
+        subtitle="What clients actually type in job titles and descriptions, and tag as required skills — real phrases from real postings, with trend vs. the prior period, average proposals, and (for skills) average pay. Updates automatically as new postings sync in."
       >
         {keywordResearchQuery.isLoading ? (
           <p className="py-6 text-center text-xs text-ink/45">Loading…</p>
         ) : (
-          <div className="grid gap-5 lg:grid-cols-2">
+          <div className="flex flex-col gap-5">
             {(keywordResearchQuery.data?.niches ?? []).map((niche) => (
               <div key={niche.key} className="card p-5">
-                <div className="mb-3 flex items-start justify-between gap-2">
+                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                   <h3 className="text-sm font-semibold tracking-tight">{niche.label}</h3>
-                  <span className="shrink-0 text-xs text-ink/50">{formatCompact(niche.jobCount)} jobs</span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-xs text-ink/50">{formatCompact(niche.jobCount)} jobs</span>
+                    {niche.jobCountChangePct != null && (
+                      <span
+                        className={`text-[10px] font-medium ${
+                          niche.jobCountChangePct > 0 ? "text-good" : niche.jobCountChangePct < 0 ? "text-bad" : "text-ink/40"
+                        }`}
+                        title="Postings this window vs. the immediately preceding equal-length window"
+                      >
+                        {niche.jobCountChangePct > 0 ? "▲" : niche.jobCountChangePct < 0 ? "▼" : "–"} {Math.abs(niche.jobCountChangePct)}% vs prior period
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {niche.jobCount === 0 ? (
@@ -437,44 +608,36 @@ function JobMarketAnalyticsContent() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                      <div>
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Top title phrases</div>
-                        <ul className="flex flex-col gap-1">
-                          {niche.topTitlePhrases.slice(0, 6).map((p) => (
-                            <li key={p.label} className="flex items-center justify-between gap-2 text-xs">
-                              <span className="truncate text-ink/80">{p.label}</span>
-                              <span className="tabular shrink-0 text-ink/45">{p.count}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                      <div>
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Top title keywords</div>
-                        <ul className="flex flex-col gap-1">
-                          {niche.topTitleKeywords.slice(0, 6).map((k) => (
-                            <li key={k.label} className="flex items-center justify-between gap-2 text-xs">
-                              <span className="truncate text-ink/80">{k.label}</span>
-                              <span className="tabular shrink-0 text-ink/45">{k.count}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                      <div>
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Top tagged skills</div>
-                        <ul className="flex flex-col gap-1">
-                          {niche.topSkills.slice(0, 6).map((s) => (
-                            <li key={s.label} className="flex items-center justify-between gap-2 text-xs">
-                              <span className="truncate text-ink/80">{s.label}</span>
-                              <span className="tabular shrink-0 text-ink/45">{s.count}</span>
-                            </li>
-                          ))}
-                        </ul>
+                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                      <TermList title="Title keywords (single word)" items={niche.titleKeywords} />
+                      <TermList title="Title phrases (2-word)" items={niche.titlePhrases} />
+                      <TrigramList title="Exact 3-word phrases" items={niche.titleTrigrams} />
+                      <SkillList title="Skills in demand" items={niche.skills} />
+                    </div>
+
+                    <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                      <PlainCountList title="What clients ask for (description keywords)" items={niche.descriptionKeywords} />
+                      <PlainCountList title="Description phrases (2-word)" items={niche.descriptionPhrases} />
+                      <div className="min-w-0">
+                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">
+                          Skills often requested together
+                        </div>
+                        {niche.skillPairs.length === 0 ? (
+                          <p className="text-xs text-ink/40">Not enough data yet.</p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {niche.skillPairs.slice(0, 12).map((p, i) => (
+                              <span key={i} className="max-w-full truncate rounded-full bg-ink/8 px-2 py-0.5 text-[10px] text-ink/60">
+                                {p.a} + {p.b} <span className="text-ink/40">({p.count})</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     {niche.oldestPostingCovered && (
-                      <p className="mt-3 text-[10px] text-ink/40">
+                      <p className="mt-4 text-[10px] text-ink/40">
                         Based on postings back to {new Date(niche.oldestPostingCovered).toLocaleDateString()}.
                       </p>
                     )}
