@@ -464,23 +464,46 @@ function JobDetail({ job }: { job: MarketplaceJob }) {
  *  without it, a flex item's default `min-width: auto` refuses to shrink
  *  below its own text's intrinsic width, which silently defeats `truncate`
  *  and pushes the count badge out of the sidebar instead of eliding the
- *  label with an ellipsis. */
+ *  label with an ellipsis.
+ *
+ *  A per-field search box (Part: filter search, 2026-12-02, explicit user
+ *  request — "there should be a search option in each of the filters field
+ *  so that i can search by my choice") filters the already-fetched option
+ *  list client-side as you type; while it has a non-empty value every
+ *  match is shown (not capped by `limit`), since narrowing down to find
+ *  one specific option is the whole point. */
 function FacetCheckboxList({
   options,
   selected,
   onToggle,
   limit = 8,
+  searchPlaceholder = "Search…",
 }: {
   options: { value: string; label?: string; count: number }[];
   selected: string[];
   onToggle: (value: string) => void;
   limit?: number;
+  searchPlaceholder?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [search, setSearch] = useState("");
   if (options.length === 0) return <p className="text-xs text-ink/40">No data synced yet.</p>;
-  const visible = expanded ? options : options.slice(0, limit);
+
+  const term = search.trim().toLowerCase();
+  const filtered = term ? options.filter((o) => (o.label ?? o.value).toLowerCase().includes(term)) : options;
+  const visible = term || expanded ? filtered : filtered.slice(0, limit);
+
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
+      {options.length > limit && (
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={searchPlaceholder}
+          className="h-7 w-full min-w-0 rounded-md border border-[var(--line)] bg-transparent px-2 text-[11px]"
+        />
+      )}
+      {term && filtered.length === 0 && <p className="text-[11px] text-ink/40">No matches.</p>}
       {visible.map((o) => (
         <Checkbox
           key={o.value}
@@ -494,9 +517,9 @@ function FacetCheckboxList({
           }
         />
       ))}
-      {options.length > limit && (
+      {!term && filtered.length > limit && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="self-start text-[11px] text-accent hover:underline">
-          {expanded ? "Show less" : `Show ${options.length - limit} more`}
+          {expanded ? "Show less" : `Show ${filtered.length - limit} more`}
         </button>
       )}
     </div>
@@ -571,6 +594,36 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
     queryFn: () => api.getMarketJobsSearchFacets(),
     enabled: connected,
   });
+
+  // Subcategories are fetched separately, scoped to whichever category(ies)
+  // are currently selected (Part: category-scoped subcategories, 2026-12-02,
+  // explicit user request — "subcategories should only come out when a
+  // category is selected, and only relevant sub categories should be
+  // shown"). Kept as its own query (rather than folding `category` into
+  // facetsQuery's key) so toggling a category only ever re-fetches this one
+  // narrow list, not every other filter's options too.
+  const subcategoryFacetsQuery = useQuery({
+    queryKey: ["market-jobs-search-subcategory-facets", category],
+    queryFn: () => api.getMarketJobsSearchFacets(category),
+    enabled: connected && category.length > 0,
+  });
+
+  // Drop any selected subcategory that no longer belongs to the current
+  // category selection -- e.g. switching from "Web Development" to "Design"
+  // shouldn't silently keep filtering by a now-irrelevant Web Dev subcategory
+  // that's no longer even shown as an option.
+  useEffect(() => {
+    if (category.length === 0) {
+      setSubcategory((prev) => (prev.length ? [] : prev));
+      return;
+    }
+    if (!subcategoryFacetsQuery.data) return;
+    const valid = new Set(subcategoryFacetsQuery.data.subcategories.map((s) => s.value));
+    setSubcategory((prev) => {
+      const next = prev.filter((v) => valid.has(v));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [category, subcategoryFacetsQuery.data]);
 
   // Seed the price slider's bounds from the real observed data the first
   // time facets load — not on every refetch, which would stomp whatever the
@@ -814,16 +867,22 @@ export function MarketplaceJobsBrowser({ enterpriseOnlyLocked, pageTitle, pageSu
             />
           </FilterSection>
 
-          <FilterSection title="Sub-category">
-            <FacetCheckboxList
-              options={facetsQuery.data?.subcategories ?? []}
-              selected={subcategory}
-              onToggle={(v) => {
-                setSubcategory((c) => toggleInArray(c, v));
-                resetToFirstPage();
-              }}
-            />
-          </FilterSection>
+          {category.length > 0 && (
+            <FilterSection title="Sub-category">
+              {subcategoryFacetsQuery.isLoading ? (
+                <p className="text-xs text-ink/40">Loading…</p>
+              ) : (
+                <FacetCheckboxList
+                  options={subcategoryFacetsQuery.data?.subcategories ?? []}
+                  selected={subcategory}
+                  onToggle={(v) => {
+                    setSubcategory((c) => toggleInArray(c, v));
+                    resetToFirstPage();
+                  }}
+                />
+              )}
+            </FilterSection>
+          )}
 
           <FilterSection title="Experience level">
             <FacetCheckboxList

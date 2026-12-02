@@ -197,8 +197,20 @@ export class MarketJobsSearchService {
   /** Powers every filter dropdown/checkbox list on the Job Search page --
    *  computed from the real distinct values actually present in this org's
    *  synced data, never a hardcoded guess at Upwork's taxonomy (Part: Job
-   *  Search filter overhaul, 2026-12-02). */
-  async getFacets(orgId: string) {
+   *  Search filter overhaul, 2026-12-02).
+   *
+   *  `category` (Part: category-scoped subcategories, 2026-12-02, explicit
+   *  user request — "subcategories should only come out when a category is
+   *  selected, and only relevant sub categories should be shown") scopes
+   *  ONLY the subcategory list, not the other facets -- the category list
+   *  itself must stay unscoped so there's always something to pick from,
+   *  and nothing else here is meaningfully a child of "category" the way
+   *  subcategory is. */
+  async getFacets(orgId: string, category?: string[]) {
+    const subcategoryWhere = category?.length
+      ? { orgId, subcategory: { not: null }, category: { in: category } }
+      : { orgId, subcategory: { not: null } };
+
     const [categories, subcategories, experienceLevels, durations, engagements, countries, priceBounds, skillRows] =
       await Promise.all([
         this.prisma.upworkMarketJobPosting.groupBy({
@@ -209,7 +221,7 @@ export class MarketJobsSearchService {
         }),
         this.prisma.upworkMarketJobPosting.groupBy({
           by: ["subcategory"],
-          where: { orgId, subcategory: { not: null } },
+          where: subcategoryWhere,
           _count: { _all: true },
           orderBy: { _count: { subcategory: "desc" } },
         }),

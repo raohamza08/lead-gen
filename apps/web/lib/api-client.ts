@@ -1225,8 +1225,15 @@ export const api = {
   // server-side filtering + pagination over the synced marketplace-job
   // table, replacing the old live-search-page's client-side-only filtering
   // (see MarketJobsSearchQuery's own fields for what each one does).
-  getMarketJobsSearchFacets: () =>
-    request<{
+  // `category` (Part: category-scoped subcategories, 2026-12-02) narrows
+  // just the subcategories list server-side to the given category(ies) --
+  // every other facet stays unscoped. Omit/empty to get the full
+  // unscoped subcategory list (e.g. before any category is picked).
+  getMarketJobsSearchFacets: (category?: string[]) => {
+    const params = new URLSearchParams();
+    (category ?? []).forEach((c) => params.append("category", c));
+    const qs = params.toString();
+    return request<{
       categories: { value: string; count: number }[];
       subcategories: { value: string; count: number }[];
       experienceLevels: { value: string; count: number }[];
@@ -1235,7 +1242,8 @@ export const api = {
       countries: { value: string; count: number }[];
       skills: { value: string; label: string; count: number }[];
       priceBounds: { min: number; max: number };
-    }>("/upwork-api/market-jobs/search-facets"),
+    }>(`/upwork-api/market-jobs/search-facets${qs ? `?${qs}` : ""}`);
+  },
   searchMarketJobs: (query: MarketJobsSearchQuery) => {
     const params = new URLSearchParams();
     const push = (key: string, value: string | number | boolean | undefined) => {

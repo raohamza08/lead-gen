@@ -121,7 +121,8 @@ export class MarketJobsAnalyticsController {
 
   @Get("market-jobs/search-facets")
   @RequiresModule(["UPWORK_AGENCY_JOBS", "JOB_MARKET_ANALYTICS"])
-  searchFacets(@CurrentUser() user: JwtClaims) {
-    return this.search.getFacets(user.orgId);
+  searchFacets(@CurrentUser() user: JwtClaims, @Query("category") category?: string | string[]) {
+    const categories = category ? (Array.isArray(category) ? category : [category]) : undefined;
+    return this.search.getFacets(user.orgId, categories);
   }
 }
