@@ -333,6 +333,16 @@ model User {
   upworkAgencyFreelancersAccess       Boolean @default(false) @map("upwork_agency_freelancers_access")
   upworkAgencyRoomsAccess             Boolean @default(false) @map("upwork_agency_rooms_access")
   upworkAgencyJobsAccess              Boolean @default(false) @map("upwork_agency_jobs_access")
+  /// Separate from upworkAgencyJobsAccess above (Part: Job Market Analytics
+  /// access lockdown, 2026-12-02, explicit user request — "access sab ko
+  /// nhi deni, option mere pas ho k maine kis ko uski access deni hai") —
+  /// Marketplace Jobs (live search) and Job Market Analytics (synced
+  /// history dashboard) used to share one flag; this makes analytics a
+  /// strictly narrower, admin-opt-in grant on top of a SECOND gate (the
+  /// org-wide password in Organization.settings.jobMarketAnalyticsPasswordHash,
+  /// see JobMarketPasswordService) — a granted user still can't see the
+  /// page's data without also entering that password each browser session.
+  jobMarketAnalyticsAccess            Boolean @default(false) @map("job_market_analytics_access")
   upworkAgencyOntologyAccess          Boolean @default(false) @map("upwork_agency_ontology_access")
   upworkAgencyConnectionAccess        Boolean @default(false) @map("upwork_agency_connection_access")
   /// New module (Part: Upwork Proposal Writing) — generates AI cover
@@ -3687,6 +3697,11 @@ model UpworkMarketJobPosting {
   /// non-null string "0.0" for an hourly job too, so amount's mere presence
   /// can't be trusted as the type signal).
   pricingType   String  @map("pricing_type")
+  /// Raw Upwork duration enum (e.g. "WEEK", "MONTH") -- durationLabel below
+  /// is the human string ("1 to 3 months"); this is for filter dropdowns
+  /// that need a stable value, not display text (Part: Job Search filter
+  /// overhaul, 2026-12-02).
+  duration      String? @map("duration")
   durationLabel String? @map("duration_label")
   engagement    String?
 
@@ -3694,6 +3709,41 @@ model UpworkMarketJobPosting {
   fixedAmountCurrency String? @map("fixed_amount_currency")
   hourlyBudgetMinRaw  String? @map("hourly_budget_min_raw")
   hourlyBudgetMaxRaw  String? @map("hourly_budget_max_raw")
+  /// Numeric mirrors of the three *Raw string fields above (Part: Job
+  /// Search filter overhaul, 2026-12-02, explicit user request — "jahan
+  /// price hai wahan slider ka option") -- a Postgres range query/slider
+  /// needs real numeric comparison, and the *Raw strings are display-
+  /// formatted (can contain currency symbols/commas on some locales), not
+  /// safely castable in a WHERE clause. Populated alongside the string
+  /// versions at sync time from the same GraphQL `rawValue`.
+  fixedAmountValue      Float? @map("fixed_amount_value")
+  hourlyBudgetMinValue  Float? @map("hourly_budget_min_value")
+  hourlyBudgetMaxValue  Float? @map("hourly_budget_max_value")
+  /// Upwork's real public job-posting ciphertext (`~02...`), same field
+  /// UpworkGraphQLClient.searchMarketplaceJobs already fetches for the live
+  /// Marketplace Jobs search -- added here so Job Search can link/generate
+  /// proposals straight from this synced table too (Part: Job Search filter
+  /// overhaul, 2026-12-02). Nullable: rows synced before this column existed
+  /// won't have it until their next sync tick re-upserts them.
+  ciphertext String? @map("ciphertext")
+
+  hourlyBudgetType                     String?  @map("hourly_budget_type")
+  weeklyBudgetRaw                      String?  @map("weekly_budget_raw")
+  preferredFreelancerLocation          String[] @default([]) @map("preferred_freelancer_location")
+  preferredFreelancerLocationMandatory Boolean  @default(false) @map("preferred_freelancer_location_mandatory")
+  applied                              Boolean  @default(false)
+
+  /// "Activity on this job" (Part: Job Search filter overhaul, 2026-12-02) —
+  /// same fields the live Marketplace Jobs detail panel already shows,
+  /// mirrored here so the synced table can back that same detail view.
+  /// Genuinely absent for some jobs (confirmed live on the on-demand search
+  /// path) -- left null rather than a fabricated 0.
+  invitesSent             Int?    @map("invites_sent")
+  totalInvitedToInterview Int?    @map("total_invited_to_interview")
+  totalUnansweredInvites  Int?    @map("total_unanswered_invites")
+  avgBidRateDisplay       String? @map("avg_bid_rate_display")
+  minBidRateDisplay       String? @map("min_bid_rate_display")
+  maxBidRateDisplay       String? @map("max_bid_rate_display")
 
   totalApplicants   Int?     @map("total_applicants")
   freelancersToHire Int?     @map("freelancers_to_hire")
@@ -3725,6 +3775,10 @@ model UpworkMarketJobPosting {
   @@index([orgId, publishedDateTime])
   @@index([orgId, category])
   @@index([orgId, pricingType])
+  @@index([orgId, experienceLevel])
+  @@index([orgId, fixedAmountValue])
+  @@index([orgId, hourlyBudgetMinValue])
+  @@index([orgId, totalApplicants])
   @@map("upwork_market_job_postings")
 }
 

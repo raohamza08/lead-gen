@@ -28,6 +28,7 @@ const FIELD_BY_MODULE: Record<
   | "upworkAgencyFreelancersAccess"
   | "upworkAgencyRoomsAccess"
   | "upworkAgencyJobsAccess"
+  | "jobMarketAnalyticsAccess"
   | "upworkAgencyOntologyAccess"
   | "upworkAgencyConnectionAccess"
   | "dashboardOverviewAccess"
@@ -77,6 +78,7 @@ const FIELD_BY_MODULE: Record<
   UPWORK_AGENCY_FREELANCERS: "upworkAgencyFreelancersAccess",
   UPWORK_AGENCY_ROOMS: "upworkAgencyRoomsAccess",
   UPWORK_AGENCY_JOBS: "upworkAgencyJobsAccess",
+  JOB_MARKET_ANALYTICS: "jobMarketAnalyticsAccess",
   UPWORK_AGENCY_ONTOLOGY: "upworkAgencyOntologyAccess",
   UPWORK_AGENCY_CONNECTION: "upworkAgencyConnectionAccess",
   // Per-tab Dashboard Center visibility (Part: Dashboard Center per-user

@@ -30,6 +30,12 @@ export type AccessModule =
   | "UPWORK_AGENCY_FREELANCERS"
   | "UPWORK_AGENCY_ROOMS"
   | "UPWORK_AGENCY_JOBS"
+  // Separate from UPWORK_AGENCY_JOBS above (Part: Job Market Analytics
+  // access lockdown, 2026-12-02, explicit user request) — gates ONLY the
+  // Job Market Analytics tab, independent of the live Marketplace Jobs
+  // search. Also layered with JobMarketUnlockGuard's own org-wide password
+  // check on the same routes — this flag alone is not enough to see data.
+  | "JOB_MARKET_ANALYTICS"
   | "UPWORK_AGENCY_ONTOLOGY"
   | "UPWORK_AGENCY_CONNECTION"
   // Per-tab Dashboard Center visibility (Part: Dashboard Center per-user

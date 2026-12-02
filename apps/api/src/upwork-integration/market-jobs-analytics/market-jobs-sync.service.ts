@@ -91,6 +91,19 @@ export class MarketJobsSyncService {
               // back as the misleading non-null string "0.0" for an hourly
               // job too.
               const isHourly = node.hourlyBudgetType != null;
+              // Same "0.0" placeholder problem UpworkMarketplaceJobsService.
+              // search's own docblock documents for the live search path --
+              // weeklyBudget comes back as the literal string "0.0" for
+              // every job regardless of type, never a real figure, so it's
+              // stored as "not actually provided" rather than a fabricated
+              // $0.0/week (Part: Job Search filter overhaul, 2026-12-02).
+              const weeklyBudgetRaw =
+                node.weeklyBudget?.rawValue != null && node.weeklyBudget.rawValue !== "0.0" ? node.weeklyBudget.rawValue : null;
+              const toNum = (v: string | null | undefined): number | null => {
+                if (v == null) return null;
+                const n = Number(v);
+                return Number.isFinite(n) ? n : null;
+              };
               const data = {
                 recordNumber: node.recordNumber ?? null,
                 title: node.title,
@@ -100,12 +113,28 @@ export class MarketJobsSyncService {
                 skills: node.skills.map((s) => s.name),
                 experienceLevel: node.experienceLevel,
                 pricingType: isHourly ? "HOURLY" : "FIXED",
+                duration: node.duration,
                 durationLabel: node.durationLabel,
                 engagement: node.engagement,
                 fixedAmountRaw: isHourly ? null : (node.amount?.rawValue ?? null),
                 fixedAmountCurrency: isHourly ? null : (node.amount?.currency ?? null),
+                fixedAmountValue: isHourly ? null : toNum(node.amount?.rawValue),
                 hourlyBudgetMinRaw: node.hourlyBudgetMin?.rawValue ?? null,
                 hourlyBudgetMaxRaw: node.hourlyBudgetMax?.rawValue ?? null,
+                hourlyBudgetMinValue: toNum(node.hourlyBudgetMin?.rawValue),
+                hourlyBudgetMaxValue: toNum(node.hourlyBudgetMax?.rawValue),
+                hourlyBudgetType: node.hourlyBudgetType,
+                weeklyBudgetRaw,
+                ciphertext: node.ciphertext ?? null,
+                preferredFreelancerLocation: node.preferredFreelancerLocation ?? [],
+                preferredFreelancerLocationMandatory: node.preferredFreelancerLocationMandatory ?? false,
+                applied: node.applied ?? false,
+                invitesSent: node.job?.activityStat?.jobActivity?.invitesSent ?? null,
+                totalInvitedToInterview: node.job?.activityStat?.jobActivity?.totalInvitedToInterview ?? null,
+                totalUnansweredInvites: node.job?.activityStat?.jobActivity?.totalUnansweredInvites ?? null,
+                avgBidRateDisplay: node.job?.activityStat?.applicationsBidStats?.avgRateBid?.displayValue ?? null,
+                minBidRateDisplay: node.job?.activityStat?.applicationsBidStats?.minRateBid?.displayValue ?? null,
+                maxBidRateDisplay: node.job?.activityStat?.applicationsBidStats?.maxRateBid?.displayValue ?? null,
                 totalApplicants: node.totalApplicants,
                 freelancersToHire: node.freelancersToHire,
                 enterprise: node.enterprise,

@@ -96,6 +96,7 @@ type ModuleFlag =
   | "upworkAgencyFreelancersAccess"
   | "upworkAgencyRoomsAccess"
   | "upworkAgencyJobsAccess"
+  | "jobMarketAnalyticsAccess"
   | "upworkAgencyOntologyAccess"
   | "upworkAgencyConnectionAccess"
   | "dashboardOverviewAccess"
@@ -566,7 +567,7 @@ const WORKSPACES: Workspace[] = [
           { href: "/upwork-agency/rooms", label: "Rooms & Messages", moduleFlag: "upworkAgencyRoomsAccess", icon: ChatIcon },
           { href: "/upwork-agency/delayed-responses", label: "Delayed Responses", moduleFlag: "upworkAgencyRoomsAccess", icon: ClockIcon },
           { href: "/upwork-agency/jobs", label: "Marketplace Jobs", moduleFlag: "upworkAgencyJobsAccess", icon: RssIcon },
-          { href: "/upwork-agency/job-market", label: "Job Market Analytics", moduleFlag: "upworkAgencyJobsAccess", icon: ChartIcon },
+          { href: "/upwork-agency/job-market", label: "Job Market Analytics", moduleFlag: "jobMarketAnalyticsAccess", icon: ChartIcon },
           { href: "/upwork-agency/ontology", label: "Ontology", moduleFlag: "upworkAgencyOntologyAccess", icon: TagIcon },
           // Agency Tools (Part: Upwork API integration, 2026-10-23) — real
           // capabilities found via live schema introspection, gated to the
@@ -714,6 +715,7 @@ export function SidebarNav({
           upworkAgencyFreelancersAccess: boolean;
           upworkAgencyRoomsAccess: boolean;
           upworkAgencyJobsAccess: boolean;
+          jobMarketAnalyticsAccess: boolean;
           upworkAgencyOntologyAccess: boolean;
           upworkAgencyConnectionAccess: boolean;
           dashboardOverviewAccess: boolean;
@@ -754,6 +756,7 @@ export function SidebarNav({
           upworkAgencyFreelancersAccess: m.upworkAgencyFreelancersAccess,
           upworkAgencyRoomsAccess: m.upworkAgencyRoomsAccess,
           upworkAgencyJobsAccess: m.upworkAgencyJobsAccess,
+          jobMarketAnalyticsAccess: m.jobMarketAnalyticsAccess,
           upworkAgencyOntologyAccess: m.upworkAgencyOntologyAccess,
           upworkAgencyConnectionAccess: m.upworkAgencyConnectionAccess,
           dashboardOverviewAccess: m.dashboardOverviewAccess,

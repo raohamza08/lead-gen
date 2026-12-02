@@ -25,6 +25,7 @@ export class UpdateUserModulesDto {
   @IsOptional() @IsBoolean() upworkAgencyFreelancersAccess?: boolean;
   @IsOptional() @IsBoolean() upworkAgencyRoomsAccess?: boolean;
   @IsOptional() @IsBoolean() upworkAgencyJobsAccess?: boolean;
+  @IsOptional() @IsBoolean() jobMarketAnalyticsAccess?: boolean;
   @IsOptional() @IsBoolean() upworkAgencyOntologyAccess?: boolean;
   @IsOptional() @IsBoolean() upworkAgencyConnectionAccess?: boolean;
   @IsOptional() @IsBoolean() dashboardOverviewAccess?: boolean;

@@ -29,6 +29,7 @@ export interface UserAccessSnapshot {
   upworkAgencyFreelancersAccess: boolean;
   upworkAgencyRoomsAccess: boolean;
   upworkAgencyJobsAccess: boolean;
+  jobMarketAnalyticsAccess: boolean;
   upworkAgencyOntologyAccess: boolean;
   upworkAgencyConnectionAccess: boolean;
   dashboardOverviewAccess: boolean;
@@ -109,6 +110,7 @@ export class UserAccessCacheService {
           upworkAgencyFreelancersAccess: true,
           upworkAgencyRoomsAccess: true,
           upworkAgencyJobsAccess: true,
+          jobMarketAnalyticsAccess: true,
           upworkAgencyOntologyAccess: true,
           upworkAgencyConnectionAccess: true,
           dashboardOverviewAccess: true,

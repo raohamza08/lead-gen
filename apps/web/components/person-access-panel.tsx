@@ -28,6 +28,7 @@ interface ModuleFlags {
   upworkAgencyFreelancersAccess: boolean;
   upworkAgencyRoomsAccess: boolean;
   upworkAgencyJobsAccess: boolean;
+  jobMarketAnalyticsAccess: boolean;
   upworkAgencyOntologyAccess: boolean;
   upworkAgencyConnectionAccess: boolean;
   dashboardOverviewAccess: boolean;
@@ -143,7 +144,7 @@ const DASHBOARD_LABELS: { key: keyof ModuleFlags; label: string }[] = [
  *  Center tabs below. upworkApiAccess itself still exists (see
  *  MODULE_LABELS above) but was repurposed to gate a separate, smaller set
  *  of domain endpoints with no sidebar page of their own — not these 13. */
-const UPWORK_AGENCY_LABELS: { key: keyof ModuleFlags; label: string }[] = [
+const UPWORK_AGENCY_LABELS: { key: keyof ModuleFlags; label: string; hint?: string }[] = [
   { key: "upworkAgencyOverviewAccess", label: "Overview" },
   { key: "upworkAgencyOrganizationAccess", label: "Organization" },
   { key: "upworkAgencyTransactionsAccess", label: "Transactions" },
@@ -155,6 +156,11 @@ const UPWORK_AGENCY_LABELS: { key: keyof ModuleFlags; label: string }[] = [
   { key: "upworkAgencyFreelancersAccess", label: "Freelancers" },
   { key: "upworkAgencyRoomsAccess", label: "Rooms & Messages" },
   { key: "upworkAgencyJobsAccess", label: "Marketplace Jobs" },
+  {
+    key: "jobMarketAnalyticsAccess",
+    label: "Job Market Analytics",
+    hint: "Separate from Marketplace Jobs above — this is the synced historical trend dashboard. Granting this flag is not enough by itself: the page also asks for a shared module password (set by an admin on the page itself) before showing any data.",
+  },
   { key: "upworkAgencyOntologyAccess", label: "Ontology" },
   { key: "upworkAgencyConnectionAccess", label: "Connection Settings" },
 ];
@@ -352,8 +358,8 @@ export function PersonAccessPanel({ userId }: { userId: string }) {
           <p className="text-xs text-ink/50">Admins always see every Upwork Agency page — this can&apos;t be restricted here.</p>
         ) : (
           <div className="flex flex-wrap gap-3">
-            {UPWORK_AGENCY_LABELS.map(({ key, label }) => (
-              <Checkbox key={key} checked={data.modules[key]} onCheckedChange={() => toggleModule(key)} label={label} />
+            {UPWORK_AGENCY_LABELS.map(({ key, label, hint }) => (
+              <Checkbox key={key} checked={data.modules[key]} onCheckedChange={() => toggleModule(key)} label={<span title={hint}>{label}</span>} />
             ))}
           </div>
         )}

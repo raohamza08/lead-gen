@@ -78,7 +78,7 @@ function capitalizeWords(phrase: string): string {
  *  "adobe-illustrator", "lead-generation") -- turned into the same
  *  capitalized, space-separated form a human would actually type into a
  *  profile title. */
-function humanizeSkill(slug: string | undefined): string {
+export function humanizeSkill(slug: string | undefined): string {
   if (!slug) return "";
   return capitalizeWords(slug.replace(/-/g, " "));
 }

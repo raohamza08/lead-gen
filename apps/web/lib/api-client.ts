@@ -49,6 +49,98 @@ export interface MarketJobsRangeFilter {
   to?: string;
 }
 
+/** Shared by both the live on-demand search (getUpworkApiMarketplaceJobs)
+ *  and the synced-table search (searchMarketJobs) below — same job shape
+ *  either way, since both ultimately read the same real Upwork fields (Part:
+ *  Job Search filter overhaul, 2026-12-02). `activity`'s totalHired/
+ *  totalOffered/lastClientActivity are only ever populated by the live
+ *  path (the synced table doesn't store them) and are never actually
+ *  rendered anywhere today — left optional rather than dropped, in case a
+ *  future detail view wants them from the live path. */
+export interface UpworkApiMarketplaceJob {
+  id: string;
+  title: string;
+  description: string;
+  category: string | null;
+  subcategory: string | null;
+  experienceLevel: string | null;
+  duration: string | null;
+  durationLabel: string | null;
+  engagement: string | null;
+  engagementWeeks?: number | null;
+  recordNumber: string | null;
+  ciphertext: string | null;
+  freelancersToHire: number;
+  enterprise: boolean;
+  premium: boolean;
+  applied: boolean;
+  createdDateTime: string;
+  publishedDateTime: string;
+  renewedDateTime: string | null;
+  totalApplicants: number;
+  preferredFreelancerLocation: string[];
+  preferredFreelancerLocationMandatory: boolean;
+  jobType: "FIXED" | "HOURLY";
+  budgetDisplay: string | null;
+  fixedAmount: string | null;
+  fixedAmountRaw: number | null;
+  hourlyBudgetType: string | null;
+  hourlyBudgetMin: string | null;
+  hourlyBudgetMinRaw: number | null;
+  hourlyBudgetMax: string | null;
+  hourlyBudgetMaxRaw: number | null;
+  weeklyBudget: string | null;
+  skills: { name: string; prettyName: string; highlighted: boolean }[];
+  client: {
+    totalHires: number;
+    totalPostedJobs: number;
+    totalReviews: number;
+    totalFeedback: number;
+    verificationStatus: string | null;
+    hasFinancialPrivacy: boolean;
+    totalSpentDisplay: string | null;
+    country: string | null;
+  };
+  activity: {
+    invitesSent: number;
+    totalInvitedToInterview: number;
+    totalUnansweredInvites: number;
+    totalHired?: number;
+    totalOffered?: number;
+    lastClientActivity?: string | null;
+    avgBidRate: string | null;
+    minBidRate: string | null;
+    maxBidRate: string | null;
+  } | null;
+}
+
+/** Params for searchMarketJobs below — see
+ *  apps/api/.../dto/market-jobs-search-query.dto.ts for what each one does
+ *  server-side (Part: Job Search filter overhaul, 2026-12-02). */
+export interface MarketJobsSearchQuery {
+  q?: string;
+  category?: string[];
+  subcategory?: string[];
+  experienceLevel?: string[];
+  duration?: string[];
+  engagement?: string[];
+  country?: string[];
+  skills?: string[];
+  pricingType?: "ALL" | "HOURLY" | "FIXED";
+  priceMin?: number;
+  priceMax?: number;
+  postedWithinHours?: number;
+  postedAfter?: string;
+  postedBefore?: string;
+  paymentVerifiedOnly?: boolean;
+  enterpriseOnly?: boolean;
+  minClientHires?: number;
+  maxApplicants?: number;
+  sortBy?: "NEWEST" | "OLDEST" | "BUDGET_HIGH" | "BUDGET_LOW" | "APPLICANTS_LOW" | "APPLICANTS_HIGH";
+  page?: number;
+  pageSize?: number;
+}
+
 /** One query-string builder shared by every Job Market Analytics endpoint
  *  so the page's single filter bar drives overview/keyword-research/recent
  *  identically — no endpoint can drift to reading the filter differently
@@ -73,6 +165,34 @@ export function getAccessToken(): string | null {
 function getRefreshToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.localStorage.getItem(REFRESH_KEY);
+}
+
+/** Job Market Analytics' own password-gate unlock token (Part: Job Market
+ *  Analytics access lockdown, 2026-12-02, explicit user request — a person
+ *  granted the module flag should STILL need a password before seeing any
+ *  data). Deliberately sessionStorage, not localStorage -- the whole point
+ *  is that it doesn't silently persist forever the way the login tokens
+ *  above do; closing the tab/browser re-asks for it next time. Sent as the
+ *  `x-job-market-unlock` header, checked by the API's JobMarketUnlockGuard
+ *  (which ADMIN always bypasses, same as every other module flag here). */
+const JOB_MARKET_UNLOCK_KEY = "outly-job-market-unlock";
+
+export function getJobMarketUnlockToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem(JOB_MARKET_UNLOCK_KEY);
+}
+
+export function setJobMarketUnlockToken(token: string): void {
+  window.sessionStorage.setItem(JOB_MARKET_UNLOCK_KEY, token);
+}
+
+export function clearJobMarketUnlockToken(): void {
+  window.sessionStorage.removeItem(JOB_MARKET_UNLOCK_KEY);
+}
+
+function jobMarketUnlockHeaders(): Record<string, string> {
+  const token = getJobMarketUnlockToken();
+  return token ? { "x-job-market-unlock": token } : {};
 }
 
 /**
@@ -995,62 +1115,7 @@ export const api = {
       totalCount: number | null;
       dataScope: string;
       pageInfo: { endCursor: string | null; hasNextPage: boolean };
-      jobs: {
-        id: string;
-        title: string;
-        description: string;
-        category: string | null;
-        subcategory: string | null;
-        experienceLevel: string | null;
-        duration: string | null;
-        durationLabel: string | null;
-        engagement: string | null;
-        engagementWeeks: number | null;
-        recordNumber: string;
-        ciphertext: string;
-        freelancersToHire: number;
-        enterprise: boolean;
-        premium: boolean;
-        applied: boolean;
-        createdDateTime: string;
-        publishedDateTime: string;
-        renewedDateTime: string | null;
-        totalApplicants: number;
-        preferredFreelancerLocation: string[];
-        preferredFreelancerLocationMandatory: boolean;
-        jobType: "FIXED" | "HOURLY";
-        budgetDisplay: string | null;
-        fixedAmount: string | null;
-        fixedAmountRaw: number | null;
-        hourlyBudgetType: string | null;
-        hourlyBudgetMin: string | null;
-        hourlyBudgetMinRaw: number | null;
-        hourlyBudgetMax: string | null;
-        hourlyBudgetMaxRaw: number | null;
-        weeklyBudget: string | null;
-        skills: { name: string; prettyName: string; highlighted: boolean }[];
-        client: {
-          totalHires: number;
-          totalPostedJobs: number;
-          totalReviews: number;
-          totalFeedback: number;
-          verificationStatus: string | null;
-          hasFinancialPrivacy: boolean;
-          totalSpentDisplay: string | null;
-          country: string | null;
-        };
-        activity: {
-          invitesSent: number;
-          totalInvitedToInterview: number;
-          totalHired: number;
-          totalUnansweredInvites: number;
-          totalOffered: number;
-          lastClientActivity: string | null;
-          avgBidRate: string | null;
-          minBidRate: string | null;
-          maxBidRate: string | null;
-        } | null;
-      }[];
+      jobs: UpworkApiMarketplaceJob[];
     }>(`/upwork-api/marketplace-jobs${qs ? `?${qs}` : ""}`);
   },
   getUpworkApiMarketplaceJobClientInsights: (jobId: string) =>
@@ -1108,7 +1173,7 @@ export const api = {
       byExperienceLevel: { label: string; count: number }[];
       byPricingType: { label: string; count: number }[];
       topClientCountries: { label: string; count: number }[];
-    }>(`/upwork-api/market-jobs/overview${marketJobsRangeQS(filter)}`),
+    }>(`/upwork-api/market-jobs/overview${marketJobsRangeQS(filter)}`, { headers: jobMarketUnlockHeaders() }),
   // Per-niche keyword/skill research (Part: Job Market Keyword Research,
   // 2026-12-02, explicit user request to make the keyword analysis a
   // permanent, auto-refreshing dashboard section).
@@ -1126,7 +1191,7 @@ export const api = {
         topSkills: { label: string; count: number }[];
         suggestedTitle: string | null;
       }[];
-    }>(`/upwork-api/market-jobs/keyword-research${marketJobsRangeQS(filter)}`),
+    }>(`/upwork-api/market-jobs/keyword-research${marketJobsRangeQS(filter)}`, { headers: jobMarketUnlockHeaders() }),
   getMarketJobsRecent: (filter?: MarketJobsRangeFilter, limit?: number) =>
     request<
       {
@@ -1145,7 +1210,67 @@ export const api = {
         clientCountry: string | null;
         publishedDateTime: string;
       }[]
-    >(`/upwork-api/market-jobs/recent${marketJobsRangeQS(filter, limit)}`),
+    >(`/upwork-api/market-jobs/recent${marketJobsRangeQS(filter, limit)}`, { headers: jobMarketUnlockHeaders() }),
+  // Job Market Analytics password gate (Part: access lockdown, 2026-12-02).
+  getJobMarketPasswordStatus: () => request<{ isSet: boolean }>("/upwork-api/market-jobs/password-status"),
+  setJobMarketPassword: (password: string) =>
+    request<{ isSet: boolean }>("/upwork-api/market-jobs/password", { method: "PATCH", body: JSON.stringify({ password }) }),
+  clearJobMarketPassword: () => request<{ isSet: boolean }>("/upwork-api/market-jobs/password", { method: "DELETE" }),
+  unlockJobMarket: (password: string) =>
+    request<{ token: string; expiresIn: string }>("/upwork-api/market-jobs/unlock", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  // Job Search (Part: Job Search filter overhaul, 2026-12-02) — real
+  // server-side filtering + pagination over the synced marketplace-job
+  // table, replacing the old live-search-page's client-side-only filtering
+  // (see MarketJobsSearchQuery's own fields for what each one does).
+  getMarketJobsSearchFacets: () =>
+    request<{
+      categories: { value: string; count: number }[];
+      subcategories: { value: string; count: number }[];
+      experienceLevels: { value: string; count: number }[];
+      durations: { value: string; count: number }[];
+      engagements: { value: string; count: number }[];
+      countries: { value: string; count: number }[];
+      skills: { value: string; label: string; count: number }[];
+      priceBounds: { min: number; max: number };
+    }>("/upwork-api/market-jobs/search-facets"),
+  searchMarketJobs: (query: MarketJobsSearchQuery) => {
+    const params = new URLSearchParams();
+    const push = (key: string, value: string | number | boolean | undefined) => {
+      if (value === undefined || value === "") return;
+      params.append(key, String(value));
+    };
+    push("q", query.q);
+    (query.category ?? []).forEach((v) => params.append("category", v));
+    (query.subcategory ?? []).forEach((v) => params.append("subcategory", v));
+    (query.experienceLevel ?? []).forEach((v) => params.append("experienceLevel", v));
+    (query.duration ?? []).forEach((v) => params.append("duration", v));
+    (query.engagement ?? []).forEach((v) => params.append("engagement", v));
+    (query.country ?? []).forEach((v) => params.append("country", v));
+    (query.skills ?? []).forEach((v) => params.append("skills", v));
+    push("pricingType", query.pricingType);
+    push("priceMin", query.priceMin);
+    push("priceMax", query.priceMax);
+    push("postedWithinHours", query.postedWithinHours);
+    push("postedAfter", query.postedAfter);
+    push("postedBefore", query.postedBefore);
+    push("paymentVerifiedOnly", query.paymentVerifiedOnly);
+    push("enterpriseOnly", query.enterpriseOnly);
+    push("minClientHires", query.minClientHires);
+    push("maxApplicants", query.maxApplicants);
+    push("sortBy", query.sortBy);
+    push("page", query.page);
+    push("pageSize", query.pageSize);
+    return request<{
+      total: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
+      jobs: UpworkApiMarketplaceJob[];
+    }>(`/upwork-api/market-jobs/search?${params.toString()}`);
+  },
   // Ontology & Reference Data (spec Module F).
   getUpworkApiOntology: () =>
     request<{

@@ -1,8 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api, MarketJobsRangeFilter, MarketJobsRangeName } from "../../../../lib/api-client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, getCurrentUser, MarketJobsRangeFilter, MarketJobsRangeName } from "../../../../lib/api-client";
+import { JobMarketPasswordGate } from "../../../../components/job-market-password-gate";
 import {
   SectionCard,
   KpiStrip,
@@ -46,8 +47,97 @@ const RANGE_OPTIONS: { value: MarketJobsRangeName; label: string }[] = [
  * are UTC-based (Upwork's own timestamps have no other timezone) — labeled
  * as such rather than implying a local-time reading the underlying data
  * doesn't support.
+ *
+ * Wrapped in JobMarketPasswordGate (Part: access lockdown, 2026-12-02) --
+ * the gate decides whether to render this at all; every query below only
+ * ever mounts once unlocked (or immediately for an ADMIN, who bypasses).
  */
 export default function JobMarketAnalyticsPage() {
+  return (
+    <JobMarketPasswordGate>
+      <JobMarketAnalyticsContent />
+    </JobMarketPasswordGate>
+  );
+}
+
+function AdminPasswordSettings() {
+  const queryClient = useQueryClient();
+  const [password, setPassword] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const statusQuery = useQuery({ queryKey: ["job-market-password-status"], queryFn: () => api.getJobMarketPasswordStatus() });
+
+  async function savePassword() {
+    if (!password.trim()) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      await api.setJobMarketPassword(password.trim());
+      setPassword("");
+      setMessage("Password saved.");
+      queryClient.invalidateQueries({ queryKey: ["job-market-password-status"] });
+    } catch (err) {
+      setMessage((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removePassword() {
+    setSaving(true);
+    setMessage(null);
+    try {
+      await api.clearJobMarketPassword();
+      setMessage("Password removed — anyone granted this tab can now open it without one.");
+      queryClient.invalidateQueries({ queryKey: ["job-market-password-status"] });
+    } catch (err) {
+      setMessage((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SectionCard
+      title="Module password (admin only)"
+      subtitle="Shared by everyone granted this tab in Settings > Team — they must enter it (once per browser session) before seeing any data here. You never need it yourself."
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-ink/55">
+          {statusQuery.isLoading ? "Checking…" : statusQuery.data?.isSet ? "A password is currently set." : "No password set yet."}
+        </span>
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="New password"
+          className="h-9 rounded-md border border-[var(--line)] bg-transparent px-2.5 text-sm"
+        />
+        <button
+          type="button"
+          onClick={savePassword}
+          disabled={saving || !password.trim()}
+          className="h-9 rounded-md bg-accent px-3.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          {statusQuery.data?.isSet ? "Change password" : "Set password"}
+        </button>
+        {statusQuery.data?.isSet && (
+          <button
+            type="button"
+            onClick={removePassword}
+            disabled={saving}
+            className="h-9 rounded-md border border-[var(--line)] px-3.5 text-xs text-ink/70 transition-colors hover:bg-ink/5 disabled:opacity-50"
+          >
+            Remove password
+          </button>
+        )}
+        {message && <span className="text-xs text-ink/55">{message}</span>}
+      </div>
+    </SectionCard>
+  );
+}
+
+function JobMarketAnalyticsContent() {
   const [range, setRange] = useState<MarketJobsRangeName>("LAST_QUARTER");
   // Custom dates are plain <input type="date"> values (YYYY-MM-DD) --
   // start empty rather than pre-filled, same reasoning
@@ -96,8 +186,11 @@ export default function JobMarketAnalyticsPage() {
   if (statusQuery.isLoading) return null;
   if (!connected) return <UpworkAgencyConnectionGate title="Job Market Analytics" />;
 
+  const isAdmin = getCurrentUser()?.role === "ADMIN";
+
   return (
     <div className="flex flex-col gap-6">
+      {isAdmin && <AdminPasswordSettings />}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Job Market Analytics</h1>
