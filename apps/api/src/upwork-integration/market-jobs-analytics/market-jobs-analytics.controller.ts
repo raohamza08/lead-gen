@@ -122,6 +122,18 @@ export class MarketJobsAnalyticsController {
     return this.keywordSnapshots.listHistory(user.orgId, query.range ?? "ALL_TIME", limit ? Number(limit) : undefined);
   }
 
+  /** The CONCLUSION across the stored history (Part: history conclusion,
+   *  2026-12-08, explicit user request -- "the history panel has only the
+   *  data not any conclusion"). Declared BEFORE the `:id` route below --
+   *  Nest matches in declaration order, so `/history/insights` would
+   *  otherwise be swallowed by `/history/:id` and looked up as a snapshot
+   *  id named "insights". */
+  @Get("market-jobs/keyword-research/history/insights")
+  @UseGuards(JobMarketUnlockGuard)
+  keywordResearchHistoryInsights(@CurrentUser() user: JwtClaims, @Query() query: KeywordResearchQueryDto) {
+    return this.keywordSnapshots.getHistoryInsights(user.orgId, query.range ?? "ALL_TIME");
+  }
+
   /** One specific historical snapshot's full report, for the History
    *  module's detail view -- same shape as the live keyword-research
    *  endpoint's response. */

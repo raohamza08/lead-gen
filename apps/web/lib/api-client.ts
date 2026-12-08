@@ -172,6 +172,62 @@ export interface KeywordResearchHistoryEntry {
   subcategoryCount: number;
 }
 
+/** The conclusion drawn ACROSS stored history (Part: history conclusion,
+ *  2026-12-08, explicit user request — "there should be a proper
+ *  conclusion of the history"). `sufficient: false` means there genuinely
+ *  isn't enough history to compare yet and `reason` explains why — the UI
+ *  must show that rather than rendering empty sections. */
+export interface KeywordResearchHistoryInsights {
+  rangeKey: KeywordResearchRangeKey;
+  sufficient: boolean;
+  snapshotCount: number;
+  totalRecordedCount: number;
+  reason: string | null;
+  timeline: { generatedAt: string; totalJobCount: number }[];
+  marketTrend: {
+    firstAt: string;
+    lastAt: string;
+    firstJobCount: number;
+    lastJobCount: number;
+    changePct: number | null;
+    direction: "new" | "up" | "down" | "flat";
+  } | null;
+  persistentKeywords: KeywordHistoryStat[];
+  emergingKeywords: KeywordHistoryStat[];
+  fadingKeywords: KeywordHistoryStat[];
+  mostRecommended: {
+    key: string;
+    label: string;
+    isSubcategory: boolean;
+    daysRecommended: number;
+    totalDays: number;
+    consistencyPct: number;
+  }[];
+  categoryTrends: {
+    categorySlug: string;
+    categoryLabel: string;
+    firstJobCount: number;
+    lastJobCount: number;
+    jobCountChangePct: number | null;
+    firstAvgApplicants: number | null;
+    lastAvgApplicants: number | null;
+    competitionChangePct: number | null;
+    firstAvgHourlyRate: number | null;
+    lastAvgHourlyRate: number | null;
+    hourlyRateChangePct: number | null;
+  }[];
+  takeaways: string[];
+}
+
+export interface KeywordHistoryStat {
+  label: string;
+  type: "phrase" | "skill";
+  daysPresent: number;
+  totalDays: number;
+  peakCount: number;
+  note: string;
+}
+
 export interface KeywordResearchSnapshot {
   rangeKey: KeywordResearchRangeKey;
   rangeFrom: string;
@@ -1344,6 +1400,14 @@ export const api = {
   getMarketJobsKeywordResearchHistoryEntry: (id: string) =>
     request<KeywordResearchSnapshot>(
       `/upwork-api/market-jobs/keyword-research/history/${id}`,
+      { headers: jobMarketUnlockHeaders() },
+    ),
+  // The conclusion across stored history (Part: history conclusion,
+  // 2026-12-08) -- what held up over time vs. what was a one-day blip,
+  // which no single snapshot can show.
+  getMarketJobsKeywordResearchHistoryInsights: (range: KeywordResearchRangeKey) =>
+    request<KeywordResearchHistoryInsights>(
+      `/upwork-api/market-jobs/keyword-research/history/insights?range=${range}`,
       { headers: jobMarketUnlockHeaders() },
     ),
   getMarketJobsRecent: (filter?: MarketJobsRangeFilter, limit?: number) =>

@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, KeywordResearchRangeKey } from "../../../../lib/api-client";
+import { api, KeywordResearchRangeKey, KeywordHistoryStat, KeywordResearchHistoryInsights } from "../../../../lib/api-client";
 import { JobMarketPasswordGate } from "../../../../components/job-market-password-gate";
-import { SectionCard, formatCompact } from "../../../../components/chart-kit";
+import { SectionCard, KpiStrip, StatTile, DataTable, formatCompact } from "../../../../components/chart-kit";
 import { UpworkAgencyConnectionGate, UpworkConnectionStatus } from "../../../../components/upwork-agency-connection-gate";
 import { KEYWORD_RANGE_OPTIONS, OpportunityList, CategoryCard } from "../../../../components/keyword-research-blocks";
 
@@ -33,6 +33,220 @@ export default function JobMarketHistoryPage() {
   );
 }
 
+/** One keyword-staying-power list (persistent / emerging / fading).
+ *  Each chip carries its own `note` from the backend explaining WHY it
+ *  landed in this bucket (how many days present, when it first/last
+ *  appeared) — the point of the conclusion is explaining itself, not
+ *  just asserting. */
+function KeywordStatList({
+  title,
+  subtitle,
+  items,
+  tone,
+  emptyText,
+}: {
+  title: string;
+  subtitle: string;
+  items: KeywordHistoryStat[];
+  tone: "good" | "accent" | "bad";
+  emptyText: string;
+}) {
+  const chipClass =
+    tone === "good" ? "bg-good/12 text-good" : tone === "accent" ? "bg-accent/12 text-accent" : "bg-bad/12 text-bad";
+  return (
+    <div className="min-w-0">
+      <div className="text-xs font-semibold tracking-tight">{title}</div>
+      <p className="mb-2 mt-0.5 text-[11px] text-ink/45">{subtitle}</p>
+      {items.length === 0 ? (
+        <p className="text-xs text-ink/40">{emptyText}</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {items.map((k, i) => (
+            <span key={i} title={k.note} className={`max-w-full truncate rounded-full px-2.5 py-1 text-xs ${chipClass}`}>
+              {k.label}
+              <span className="text-ink/40">
+                {" "}
+                · {k.daysPresent}/{k.totalDays}d
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The actual conclusion panel (Part: history conclusion, 2026-12-08,
+ *  explicit user request — "the history panel has only the data not any
+ *  conclusion, there should be a proper conclusion of the history").
+ *  Renders `sufficient: false` honestly instead of showing empty
+ *  sections that look broken. */
+function HistoryConclusion({ insights, loading }: { insights: KeywordResearchHistoryInsights | undefined; loading: boolean }) {
+  if (loading) {
+    return (
+      <SectionCard title="Conclusion" subtitle="What the stored history actually tells you.">
+        <p className="py-4 text-center text-xs text-ink/45">Analysing history…</p>
+      </SectionCard>
+    );
+  }
+  if (!insights) return null;
+
+  if (!insights.sufficient) {
+    return (
+      <SectionCard title="Conclusion" subtitle="What the stored history actually tells you.">
+        <p className="text-xs text-ink/55">{insights.reason}</p>
+        {insights.totalRecordedCount > 0 && (
+          <p className="mt-1.5 text-[11px] text-ink/40">
+            {insights.totalRecordedCount} snapshot{insights.totalRecordedCount === 1 ? "" : "s"} recorded so far
+            {insights.snapshotCount === 1 ? ", all from the same day" : ""}.
+          </p>
+        )}
+      </SectionCard>
+    );
+  }
+
+  const trend = insights.marketTrend;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <SectionCard
+        title="Conclusion"
+        subtitle="Drawn across every stored snapshot — one per day (the latest that day), so repeated manual refreshes don't fake a trend."
+      >
+        <KpiStrip>
+          <StatTile label="Days compared" value={insights.snapshotCount} />
+          <StatTile
+            label="Postings (first → latest)"
+            value={trend ? `${formatCompact(trend.firstJobCount)} → ${formatCompact(trend.lastJobCount)}` : "—"}
+          />
+          <StatTile label="Change" value={trend?.changePct != null ? `${trend.changePct > 0 ? "+" : ""}${trend.changePct}%` : "—"} />
+          <StatTile label="Keywords holding up" value={insights.persistentKeywords.length} />
+          <StatTile label="Newly emerging" value={insights.emergingKeywords.length} />
+          <StatTile label="Dropped off" value={insights.fadingKeywords.length} />
+        </KpiStrip>
+
+        <ul className="mt-5 flex flex-col gap-2">
+          {insights.takeaways.map((t, i) => (
+            <li key={i} className="flex min-w-0 gap-2 text-sm text-ink/80">
+              <span className="shrink-0 text-accent">•</span>
+              <span className="min-w-0">{t}</span>
+            </li>
+          ))}
+        </ul>
+      </SectionCard>
+
+      <SectionCard
+        title="Keyword staying power"
+        subtitle="The whole reason to keep history: telling a keyword that genuinely holds from one that spiked for a day."
+      >
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <KeywordStatList
+            title="Holding up — safest to commit to"
+            subtitle="Recommended on most days AND still recommended now."
+            items={insights.persistentKeywords}
+            tone="good"
+            emptyText="Nothing has held consistently yet — treat current picks as provisional."
+          />
+          <KeywordStatList
+            title="Newly emerging — worth testing"
+            subtitle="Absent from the earlier half of history, present now."
+            items={insights.emergingKeywords}
+            tone="accent"
+            emptyText="Nothing new yet (needs 4+ days of history to report)."
+          />
+          <KeywordStatList
+            title="Dropped off — consider retiring"
+            subtitle="Was recommended earlier, no longer is."
+            items={insights.fadingKeywords}
+            tone="bad"
+            emptyText="Nothing has dropped off yet (needs 4+ days of history to report)."
+          />
+        </div>
+      </SectionCard>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <SectionCard
+          title="Most consistently recommended targets"
+          subtitle="How often each category/sub-category made the recommended list — consistency beats a single good day."
+        >
+          {insights.mostRecommended.length === 0 ? (
+            <p className="text-xs text-ink/40">Nothing recommended often enough to rank yet.</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {insights.mostRecommended.map((m) => (
+                <div key={m.key} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--line)] px-3 py-2">
+                  <span className="min-w-0 truncate text-sm font-medium text-ink">{m.label}</span>
+                  <span className="shrink-0 text-xs text-ink/55">
+                    {m.daysRecommended}/{m.totalDays} days · {m.consistencyPct}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </SectionCard>
+
+        <SectionCard
+          title="Category trajectory"
+          subtitle="First vs. latest snapshot — where volume, competition and pay actually moved."
+        >
+          <DataTable
+            columns={[
+              { key: "label", header: "Category", render: (r) => r.categoryLabel },
+              {
+                key: "volume",
+                header: "Postings",
+                render: (r) => (
+                  <span>
+                    {formatCompact(r.firstJobCount)} → {formatCompact(r.lastJobCount)}
+                    {r.jobCountChangePct != null && (
+                      <span className={r.jobCountChangePct > 0 ? " text-good" : r.jobCountChangePct < 0 ? " text-bad" : " text-ink/40"}>
+                        {" "}
+                        ({r.jobCountChangePct > 0 ? "+" : ""}
+                        {r.jobCountChangePct}%)
+                      </span>
+                    )}
+                  </span>
+                ),
+                sortValue: (r) => r.jobCountChangePct ?? 0,
+              },
+              {
+                key: "competition",
+                header: "Avg bids/job",
+                render: (r) =>
+                  r.competitionChangePct != null ? (
+                    <span className={r.competitionChangePct > 0 ? "text-bad" : "text-good"}>
+                      {r.firstAvgApplicants} → {r.lastAvgApplicants} ({r.competitionChangePct > 0 ? "+" : ""}
+                      {r.competitionChangePct}%)
+                    </span>
+                  ) : (
+                    "—"
+                  ),
+                sortValue: (r) => r.competitionChangePct ?? 0,
+              },
+              {
+                key: "pay",
+                header: "Avg $/hr",
+                render: (r) =>
+                  r.hourlyRateChangePct != null ? (
+                    <span className={r.hourlyRateChangePct > 0 ? "text-good" : r.hourlyRateChangePct < 0 ? "text-bad" : ""}>
+                      ${r.firstAvgHourlyRate} → ${r.lastAvgHourlyRate} ({r.hourlyRateChangePct > 0 ? "+" : ""}
+                      {r.hourlyRateChangePct}%)
+                    </span>
+                  ) : (
+                    "—"
+                  ),
+                sortValue: (r) => r.hourlyRateChangePct ?? 0,
+              },
+            ]}
+            rows={insights.categoryTrends}
+            rowKey={(r) => r.categorySlug}
+          />
+        </SectionCard>
+      </div>
+    </div>
+  );
+}
+
 function JobMarketHistoryContent() {
   const [range, setRange] = useState<KeywordResearchRangeKey>("LAST_MONTH");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -50,6 +264,15 @@ function JobMarketHistoryContent() {
     queryKey: ["market-jobs-keyword-research-history-entry", openId],
     queryFn: () => api.getMarketJobsKeywordResearchHistoryEntry(openId!),
     enabled: connected && Boolean(openId),
+  });
+
+  // Only fetched for the list view -- the per-snapshot detail view below
+  // is about ONE point in time, where a cross-snapshot conclusion would
+  // be out of place.
+  const insightsQuery = useQuery({
+    queryKey: ["market-jobs-keyword-research-history-insights", range],
+    queryFn: () => api.getMarketJobsKeywordResearchHistoryInsights(range),
+    enabled: connected && !openId,
   });
 
   if (statusQuery.isLoading) return null;
@@ -108,7 +331,8 @@ function JobMarketHistoryContent() {
           <p className="mt-1 max-w-2xl text-xs text-ink/55">
             Every time the Keyword & Skill Research report was generated — the daily 12:00 PM PKT refresh, a manual
             &ldquo;Refresh now&rdquo;, or the first-ever load for a window — a permanent copy was kept here (up to the most
-            recent 90 per range). Open any one to see exactly what it showed at that time.
+            recent 90 per range). The conclusion below compares them to show what genuinely held up over time versus what
+            was a one-day blip.
           </p>
         </div>
         <select
@@ -124,9 +348,11 @@ function JobMarketHistoryContent() {
         </select>
       </div>
 
+      <HistoryConclusion insights={insightsQuery.data} loading={insightsQuery.isLoading} />
+
       <SectionCard
         title={`${KEYWORD_RANGE_OPTIONS.find((o) => o.value === range)?.label ?? range} snapshots`}
-        subtitle="Newest first."
+        subtitle="Newest first. The conclusion above is drawn from these — open any one to see exactly what it showed that day."
       >
         {historyQuery.isLoading ? (
           <p className="py-6 text-center text-xs text-ink/45">Loading…</p>

@@ -71,6 +71,98 @@ const DESCRIPTION_TOKEN_CAP = 150;
  *  of what was actually generated, not padded out to exactly N days). */
 const HISTORY_RETENTION_COUNT = 90;
 
+/** How many distinct DAYS of history the conclusion engine compares (Part:
+ *  history conclusion, 2026-12-08). Bounded because each snapshot's `data`
+ *  blob is ~1MB+ of nested term lists and they're read one at a time (see
+ *  getHistoryInsights) -- 12 days is plenty to tell a persistent keyword
+ *  from a one-day blip without turning a page load into a memory event on
+ *  a box that's already had one real OOM in this module. */
+const HISTORY_INSIGHT_MAX_SNAPSHOTS = 12;
+
+/** Shape of a stored snapshot's `data` blob, as read back for the
+ *  conclusion engine. EVERY field is optional on purpose (Part: stale
+ *  snapshot shape crash, 2026-12-08): history rows are permanent, so a row
+ *  written by an older version of generateForRange genuinely won't have
+ *  fields added later -- the digest below must degrade rather than throw. */
+interface HistorySnapshotData {
+  totalJobCount?: number;
+  topCategoryOpportunities?: HistoryOpportunityLike[];
+  topSubcategoryOpportunities?: HistoryOpportunityLike[];
+  categories?: HistoryBucketLike[];
+}
+
+interface HistoryOpportunityLike {
+  categorySlug?: string;
+  categoryLabel?: string;
+  subcategorySlug?: string | null;
+  subcategoryLabel?: string | null;
+}
+
+interface HistoryBucketLike {
+  categorySlug?: string;
+  categoryLabel?: string;
+  subcategorySlug?: string | null;
+  subcategoryLabel?: string | null;
+  jobCount?: number;
+  avgApplicants?: number | null;
+  avgFixedBudget?: number | null;
+  avgHourlyRate?: number | null;
+  boostingKeywords?: { label?: string; type?: string; count?: number }[];
+  subcategories?: HistoryBucketLike[];
+}
+
+/** One snapshot boiled down to just what cross-snapshot comparison needs,
+ *  so the ~1MB source blob can be released immediately after. */
+interface SnapshotDigest {
+  generatedAt: Date;
+  totalJobCount: number;
+  /** label -> best count seen for it anywhere in this snapshot. */
+  boostingLabels: Map<string, { type: "phrase" | "skill"; count: number }>;
+  /** "catSlug" | "catSlug::subSlug" -> display label. */
+  recommendedBuckets: Map<string, string>;
+  categories: Map<string, { label: string; jobCount: number; avgApplicants: number | null; avgFixedBudget: number | null; avgHourlyRate: number | null }>;
+}
+
+function digestSnapshot(generatedAt: Date, totalJobCount: number, data: HistorySnapshotData): SnapshotDigest {
+  const boostingLabels = new Map<string, { type: "phrase" | "skill"; count: number }>();
+  const recommendedBuckets = new Map<string, string>();
+  const categories = new Map<string, { label: string; jobCount: number; avgApplicants: number | null; avgFixedBudget: number | null; avgHourlyRate: number | null }>();
+
+  const absorbBoosting = (bucket: HistoryBucketLike) => {
+    for (const k of bucket.boostingKeywords ?? []) {
+      if (!k?.label) continue;
+      const type: "phrase" | "skill" = k.type === "skill" ? "skill" : "phrase";
+      const count = typeof k.count === "number" ? k.count : 0;
+      const existing = boostingLabels.get(k.label);
+      if (!existing || count > existing.count) boostingLabels.set(k.label, { type, count });
+    }
+  };
+
+  for (const cat of data.categories ?? []) {
+    if (!cat?.categorySlug) continue;
+    categories.set(cat.categorySlug, {
+      label: cat.categoryLabel ?? cat.categorySlug,
+      jobCount: typeof cat.jobCount === "number" ? cat.jobCount : 0,
+      avgApplicants: cat.avgApplicants ?? null,
+      avgFixedBudget: cat.avgFixedBudget ?? null,
+      avgHourlyRate: cat.avgHourlyRate ?? null,
+    });
+    absorbBoosting(cat);
+    for (const sub of cat.subcategories ?? []) absorbBoosting(sub);
+  }
+
+  for (const opp of [...(data.topCategoryOpportunities ?? []), ...(data.topSubcategoryOpportunities ?? [])]) {
+    if (!opp?.categorySlug) continue;
+    const key = opp.subcategorySlug ? `${opp.categorySlug}::${opp.subcategorySlug}` : opp.categorySlug;
+    const label = opp.subcategorySlug
+      ? `${opp.categoryLabel ?? opp.categorySlug} → ${opp.subcategoryLabel ?? opp.subcategorySlug}`
+      : (opp.categoryLabel ?? opp.categorySlug);
+    recommendedBuckets.set(key, label);
+  }
+
+  return { generatedAt, totalJobCount: totalJobCount ?? 0, boostingLabels, recommendedBuckets, categories };
+}
+
 type FullRow = {
   title: string;
   description: string;
@@ -586,5 +678,303 @@ export class MarketJobsKeywordSnapshotService {
     const entry = await this.prisma.marketJobsKeywordSnapshotHistory.findFirst({ where: { id, orgId } });
     if (!entry) throw new NotFoundException("Snapshot not found.");
     return entry.data as Record<string, unknown>;
+  }
+
+  /**
+   * The actual CONCLUSION drawn across the stored history (Part: history
+   * conclusion, 2026-12-08, explicit user request — "the history panel has
+   * only the data not any conclusion, there should be a proper conclusion
+   * of the history"). A list of past snapshots on its own answers nothing;
+   * the point of keeping history is spotting what HELD UP over time versus
+   * what was a one-off blip, which no single snapshot can show.
+   *
+   * Everything here is derived purely from the stored snapshots — no new
+   * Upwork API calls, no re-mining of raw postings. Deliberately honest
+   * about its own limits: with fewer than 2 distinct days of history it
+   * returns `sufficient: false` and says so rather than inventing trends
+   * from a single data point, and emerging/fading analysis additionally
+   * needs 4+ days before it reports anything.
+   *
+   * Deduped to ONE snapshot per UTC day (the latest that day) before any
+   * trend math — several manual "Refresh now" clicks in one afternoon
+   * would otherwise masquerade as several time points and make a flat
+   * market look like a trend.
+   */
+  async getHistoryInsights(orgId: string, rangeKey: SnapshotRangeKey) {
+    const recent = await this.prisma.marketJobsKeywordSnapshotHistory.findMany({
+      where: { orgId, rangeKey },
+      orderBy: { generatedAt: "desc" },
+      // Over-fetch before the per-day dedupe below, so a day with many
+      // manual refreshes can't crowd real earlier days out of the window.
+      take: HISTORY_INSIGHT_MAX_SNAPSHOTS * 5,
+      select: { id: true, generatedAt: true },
+    });
+
+    const seenDays = new Set<string>();
+    const picked: { id: string; generatedAt: Date }[] = [];
+    for (const row of recent) {
+      const day = row.generatedAt.toISOString().slice(0, 10);
+      if (seenDays.has(day)) continue;
+      seenDays.add(day);
+      picked.push(row);
+      if (picked.length >= HISTORY_INSIGHT_MAX_SNAPSHOTS) break;
+    }
+    // Oldest -> newest, so every "first vs last" below reads chronologically.
+    picked.reverse();
+
+    if (picked.length < 2) {
+      return {
+        rangeKey,
+        sufficient: false,
+        snapshotCount: picked.length,
+        totalRecordedCount: recent.length,
+        reason:
+          picked.length === 0
+            ? "No history recorded yet for this range. A snapshot is saved every time the report is generated — daily at 12:00 PM PKT, or whenever someone hits Refresh now."
+            : "Only one day of history so far. Conclusions need at least two different days to compare — check back after tomorrow's refresh.",
+        timeline: [],
+        marketTrend: null,
+        persistentKeywords: [],
+        emergingKeywords: [],
+        fadingKeywords: [],
+        mostRecommended: [],
+        categoryTrends: [],
+        takeaways: [],
+      };
+    }
+
+    // Fetched ONE AT A TIME, not via a single findMany (Part: history
+    // conclusion, 2026-12-08) -- each snapshot's `data` blob is ~1MB+ of
+    // nested term lists, so loading a dozen simultaneously would put tens
+    // of MB of parsed objects on the heap at once. This module has already
+    // had one real OOM incident on this 2GB box (see
+    // TEXT_MINING_SAMPLE_CAP); peak memory here stays at roughly one blob.
+    const snapshots: SnapshotDigest[] = [];
+    for (const row of picked) {
+      const full = await this.prisma.marketJobsKeywordSnapshotHistory.findUnique({
+        where: { id: row.id },
+        select: { generatedAt: true, totalJobCount: true, data: true },
+      });
+      if (!full) continue;
+      snapshots.push(digestSnapshot(full.generatedAt, full.totalJobCount, full.data as unknown as HistorySnapshotData));
+    }
+    if (snapshots.length < 2) {
+      return {
+        rangeKey,
+        sufficient: false,
+        snapshotCount: snapshots.length,
+        totalRecordedCount: recent.length,
+        reason: "Stored history couldn't be read back far enough to compare. Try again after the next refresh.",
+        timeline: [],
+        marketTrend: null,
+        persistentKeywords: [],
+        emergingKeywords: [],
+        fadingKeywords: [],
+        mostRecommended: [],
+        categoryTrends: [],
+        takeaways: [],
+      };
+    }
+
+    const n = snapshots.length;
+    const first = snapshots[0];
+    const last = snapshots[n - 1];
+
+    const timeline = snapshots.map((s) => ({
+      generatedAt: s.generatedAt,
+      totalJobCount: s.totalJobCount,
+    }));
+
+    const marketTrend = {
+      firstAt: first.generatedAt,
+      lastAt: last.generatedAt,
+      firstJobCount: first.totalJobCount,
+      lastJobCount: last.totalJobCount,
+      changePct: first.totalJobCount > 0 ? Math.round(((last.totalJobCount - first.totalJobCount) / first.totalJobCount) * 1000) / 10 : null,
+      direction: trendOf(last.totalJobCount, first.totalJobCount) as Trend,
+    };
+
+    // --- Keyword staying power -------------------------------------------
+    // Counted per SNAPSHOT, not per bucket: a keyword recommended across
+    // five categories in one snapshot is still just one day's evidence.
+    const keywordAppearances = new Map<string, { type: "phrase" | "skill"; days: number; lastIndex: number; firstIndex: number; bestCount: number }>();
+    snapshots.forEach((snap, index) => {
+      for (const [label, meta] of snap.boostingLabels) {
+        const existing = keywordAppearances.get(label);
+        if (existing) {
+          existing.days++;
+          existing.lastIndex = index;
+          existing.bestCount = Math.max(existing.bestCount, meta.count);
+        } else {
+          keywordAppearances.set(label, { type: meta.type, days: 1, firstIndex: index, lastIndex: index, bestCount: meta.count });
+        }
+      }
+    });
+
+    const inLatest = (k: { lastIndex: number }) => k.lastIndex === n - 1;
+    const persistentKeywords = [...keywordAppearances.entries()]
+      // >=60% of days AND still present in the most recent snapshot --
+      // something that dominated early then vanished is NOT "persistent",
+      // it belongs under fading below.
+      .filter(([, k]) => k.days / n >= 0.6 && inLatest(k))
+      .sort((a, b) => b[1].days - a[1].days || b[1].bestCount - a[1].bestCount)
+      .slice(0, 12)
+      .map(([label, k]) => ({
+        label,
+        type: k.type,
+        daysPresent: k.days,
+        totalDays: n,
+        peakCount: k.bestCount,
+        note: `Recommended on ${k.days} of ${n} days`,
+      }));
+
+    // Emerging/fading need enough days that a half-split means something.
+    const halfSplitUsable = n >= 4;
+    const olderCutoff = Math.floor(n / 2);
+    const wasInOlderHalf = (k: { firstIndex: number }) => k.firstIndex < olderCutoff;
+    const emergingKeywords = halfSplitUsable
+      ? [...keywordAppearances.entries()]
+          .filter(([, k]) => !wasInOlderHalf(k) && inLatest(k))
+          .sort((a, b) => b[1].bestCount - a[1].bestCount)
+          .slice(0, 10)
+          .map(([label, k]) => ({
+            label,
+            type: k.type,
+            daysPresent: k.days,
+            totalDays: n,
+            peakCount: k.bestCount,
+            note: `New since ${snapshots[k.firstIndex].generatedAt.toISOString().slice(0, 10)}`,
+          }))
+      : [];
+    const fadingKeywords = halfSplitUsable
+      ? [...keywordAppearances.entries()]
+          .filter(([, k]) => wasInOlderHalf(k) && k.lastIndex < olderCutoff)
+          .sort((a, b) => b[1].bestCount - a[1].bestCount)
+          .slice(0, 10)
+          .map(([label, k]) => ({
+            label,
+            type: k.type,
+            daysPresent: k.days,
+            totalDays: n,
+            peakCount: k.bestCount,
+            note: `Last recommended ${snapshots[k.lastIndex].generatedAt.toISOString().slice(0, 10)}`,
+          }))
+      : [];
+
+    // --- How often each bucket was actually recommended -------------------
+    const recommendedCounts = new Map<string, { label: string; days: number; isSubcategory: boolean }>();
+    snapshots.forEach((snap) => {
+      for (const [key, label] of snap.recommendedBuckets) {
+        const existing = recommendedCounts.get(key);
+        if (existing) existing.days++;
+        else recommendedCounts.set(key, { label, days: 1, isSubcategory: key.includes("::") });
+      }
+    });
+    const mostRecommended = [...recommendedCounts.entries()]
+      .sort((a, b) => b[1].days - a[1].days)
+      .slice(0, 12)
+      .map(([key, v]) => ({
+        key,
+        label: v.label,
+        isSubcategory: v.isSubcategory,
+        daysRecommended: v.days,
+        totalDays: n,
+        consistencyPct: Math.round((v.days / n) * 100),
+      }));
+
+    // --- Per-category trajectory ------------------------------------------
+    const categoryTrends = [...last.categories.entries()]
+      .map(([slug, lastStats]) => {
+        const firstStats = first.categories.get(slug);
+        if (!firstStats) return null;
+        const pctChange = (a: number | null, b: number | null) =>
+          a != null && b != null && a > 0 ? Math.round(((b - a) / a) * 1000) / 10 : null;
+        return {
+          categorySlug: slug,
+          categoryLabel: lastStats.label,
+          firstJobCount: firstStats.jobCount,
+          lastJobCount: lastStats.jobCount,
+          jobCountChangePct: pctChange(firstStats.jobCount, lastStats.jobCount),
+          firstAvgApplicants: firstStats.avgApplicants,
+          lastAvgApplicants: lastStats.avgApplicants,
+          competitionChangePct: pctChange(firstStats.avgApplicants, lastStats.avgApplicants),
+          firstAvgHourlyRate: firstStats.avgHourlyRate,
+          lastAvgHourlyRate: lastStats.avgHourlyRate,
+          hourlyRateChangePct: pctChange(firstStats.avgHourlyRate, lastStats.avgHourlyRate),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .sort((a, b) => (b.jobCountChangePct ?? -999) - (a.jobCountChangePct ?? -999));
+
+    // --- Plain-language takeaways -----------------------------------------
+    // Generated from the figures above, never a canned opinion -- each line
+    // only appears when its own underlying data actually exists.
+    const takeaways: string[] = [];
+    const dayLabel = (d: Date) => d.toISOString().slice(0, 10);
+    takeaways.push(
+      `Comparing ${n} day${n === 1 ? "" : "s"} of history (${dayLabel(first.generatedAt)} → ${dayLabel(last.generatedAt)}).`,
+    );
+    if (marketTrend.changePct != null) {
+      const verb = marketTrend.changePct > 0 ? "grew" : marketTrend.changePct < 0 ? "shrank" : "held flat";
+      takeaways.push(
+        `Postings in this window ${verb}${marketTrend.changePct === 0 ? "" : ` ${Math.abs(marketTrend.changePct)}%`} (${marketTrend.firstJobCount.toLocaleString()} → ${marketTrend.lastJobCount.toLocaleString()}).`,
+      );
+    }
+    if (persistentKeywords.length > 0) {
+      takeaways.push(
+        `Safest profile keywords — held the recommended list on most days and still there now: ${persistentKeywords.slice(0, 5).map((k) => k.label).join(", ")}.`,
+      );
+    } else {
+      takeaways.push("No keyword has held the recommended list consistently yet — treat current picks as provisional.");
+    }
+    if (emergingKeywords.length > 0) {
+      takeaways.push(`Newly emerging, worth testing: ${emergingKeywords.slice(0, 5).map((k) => k.label).join(", ")}.`);
+    }
+    if (fadingKeywords.length > 0) {
+      takeaways.push(`Dropped off and no longer recommended — consider retiring: ${fadingKeywords.slice(0, 5).map((k) => k.label).join(", ")}.`);
+    }
+    const topRecommended = mostRecommended[0];
+    if (topRecommended) {
+      takeaways.push(
+        `Most consistently recommended target: ${topRecommended.label} (${topRecommended.daysRecommended} of ${n} days, ${topRecommended.consistencyPct}%).`,
+      );
+    }
+    const biggestGrowth = categoryTrends.find((c) => (c.jobCountChangePct ?? 0) > 0);
+    if (biggestGrowth) {
+      takeaways.push(`Fastest-growing category by volume: ${biggestGrowth.categoryLabel} (+${biggestGrowth.jobCountChangePct}% postings).`);
+    }
+    const biggestDecline = [...categoryTrends].reverse().find((c) => (c.jobCountChangePct ?? 0) < 0);
+    if (biggestDecline) {
+      takeaways.push(`Steepest decline by volume: ${biggestDecline.categoryLabel} (${biggestDecline.jobCountChangePct}% postings).`);
+    }
+    const competitionRising = [...categoryTrends]
+      .filter((c) => c.competitionChangePct != null)
+      .sort((a, b) => (b.competitionChangePct ?? 0) - (a.competitionChangePct ?? 0))[0];
+    if (competitionRising && (competitionRising.competitionChangePct ?? 0) > 0) {
+      takeaways.push(
+        `Competition climbed fastest in ${competitionRising.categoryLabel} (+${competitionRising.competitionChangePct}% avg bids/job) — expect to work harder there.`,
+      );
+    }
+    if (!halfSplitUsable) {
+      takeaways.push(
+        `Only ${n} days recorded — "emerging" and "fading" analysis needs 4+ days before it reports anything, so those sections stay empty for now.`,
+      );
+    }
+
+    return {
+      rangeKey,
+      sufficient: true,
+      snapshotCount: n,
+      totalRecordedCount: recent.length,
+      reason: null,
+      timeline,
+      marketTrend,
+      persistentKeywords,
+      emergingKeywords,
+      fadingKeywords,
+      mostRecommended,
+      categoryTrends: categoryTrends.slice(0, 15),
+      takeaways,
+    };
   }
 }
