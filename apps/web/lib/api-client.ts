@@ -82,14 +82,44 @@ export interface KeywordResearchSkillPair {
   count: number;
 }
 
-export interface KeywordResearchNiche {
+/** A keyword/phrase/skill worth actually targeting (Part: all-categories
+ *  keyword research rebuild, 2026-12-08, explicit user request — "what
+ *  boosting keywords are working properly, so that i know for which
+ *  profile, which category and subctegory i should select"). Picked by a
+ *  plain, explainable rule (see the backend's own docblock), never a
+ *  black-box score -- `reason` spells out exactly why each one qualified. */
+export interface BoostingKeyword {
+  label: string;
+  type: "phrase" | "skill";
+  count: number;
+  trend: "new" | "up" | "down" | "flat";
+  avgApplicants: number | null;
+  reason: string;
+}
+
+/** One category OR subcategory's full report. Subcategory entries have
+ *  `subcategorySlug` set; category-level entries have it `null`. */
+export interface KeywordResearchBucket {
   key: string;
+  categorySlug: string;
+  categoryLabel: string;
+  subcategorySlug: string | null;
+  subcategoryLabel: string | null;
   label: string;
   jobCount: number;
   previousJobCount: number;
   jobCountChangePct: number | null;
+  /** Posting volume rate -- jobCount / the window's length in days (Part:
+   *  explicit user request — "per niche avg job posting"). */
+  avgJobsPostedPerDay: number;
+  /** Average bids/proposals per job (Part: explicit user request — "proper
+   *  avg bidding per job"). */
+  avgApplicants: number | null;
+  avgFixedBudget: number | null;
+  avgHourlyRate: number | null;
   oldestPostingCovered: string | null;
   suggestedTitle: string | null;
+  boostingKeywords: BoostingKeyword[];
   titleKeywords: KeywordResearchTerm[];
   titlePhrases: KeywordResearchTerm[];
   titleTrigrams: KeywordResearchTrigram[];
@@ -97,6 +127,42 @@ export interface KeywordResearchNiche {
   descriptionPhrases: { label: string; count: number }[];
   skills: KeywordResearchSkill[];
   skillPairs: KeywordResearchSkillPair[];
+}
+
+export interface KeywordResearchCategory extends KeywordResearchBucket {
+  subcategories: KeywordResearchBucket[];
+}
+
+/** Cross-category/subcategory "where should I point my profile" shortlist
+ *  -- ranked by posting volume among buckets whose competition (avg
+ *  bids/job) is at or below the median, so every entry is both busy AND
+ *  comparatively less saturated. */
+export interface KeywordResearchOpportunity {
+  categorySlug: string;
+  categoryLabel: string;
+  subcategorySlug: string | null;
+  subcategoryLabel: string | null;
+  jobCount: number;
+  avgJobsPostedPerDay: number;
+  avgApplicants: number | null;
+  avgFixedBudget: number | null;
+  avgHourlyRate: number | null;
+  reason: string;
+}
+
+export type KeywordResearchRangeKey = "LAST_WEEK" | "LAST_MONTH" | "LAST_QUARTER" | "ALL_TIME";
+
+export interface KeywordResearchSnapshot {
+  rangeKey: KeywordResearchRangeKey;
+  rangeFrom: string;
+  rangeTo: string;
+  generatedAt: string;
+  totalJobCount: number;
+  categoryCount: number;
+  subcategoryCount: number;
+  topCategoryOpportunities: KeywordResearchOpportunity[];
+  topSubcategoryOpportunities: KeywordResearchOpportunity[];
+  categories: KeywordResearchCategory[];
 }
 
 /** Shared by both the live on-demand search (getUpworkApiMarketplaceJobs)
@@ -1224,15 +1290,24 @@ export const api = {
       byPricingType: { label: string; count: number }[];
       topClientCountries: { label: string; count: number }[];
     }>(`/upwork-api/market-jobs/overview${marketJobsRangeQS(filter)}`, { headers: jobMarketUnlockHeaders() }),
-  // Per-niche keyword/skill research (Part: Job Market Keyword Research,
-  // 2026-12-02, explicit user request to make the keyword analysis a
-  // permanent, auto-refreshing dashboard section).
-  getMarketJobsKeywordResearch: (filter?: MarketJobsRangeFilter) =>
-    request<{
-      rangeFrom: string;
-      rangeTo: string;
-      niches: KeywordResearchNiche[];
-    }>(`/upwork-api/market-jobs/keyword-research${marketJobsRangeQS(filter)}`, { headers: jobMarketUnlockHeaders() }),
+  // Keyword/skill research across every real category & subcategory (Part:
+  // all-categories keyword research rebuild, 2026-12-08) -- reads a
+  // precomputed daily snapshot (regenerated at 12pm PKT), not a live query;
+  // see KeywordResearchSnapshot's own docblock. Only the 4 cached range
+  // keys are valid here, not the full MarketJobsRangeName set the rest of
+  // this module's endpoints take.
+  getMarketJobsKeywordResearch: (range?: KeywordResearchRangeKey) =>
+    request<KeywordResearchSnapshot>(
+      `/upwork-api/market-jobs/keyword-research${range ? `?range=${range}` : ""}`,
+      { headers: jobMarketUnlockHeaders() },
+    ),
+  // Manual "Refresh now" -- forces an immediate recompute of one range's
+  // snapshot without waiting for the next daily tick.
+  refreshMarketJobsKeywordResearch: (range?: KeywordResearchRangeKey) =>
+    request<KeywordResearchSnapshot>(
+      `/upwork-api/market-jobs/keyword-research/refresh${range ? `?range=${range}` : ""}`,
+      { method: "POST", headers: jobMarketUnlockHeaders() },
+    ),
   getMarketJobsRecent: (filter?: MarketJobsRangeFilter, limit?: number) =>
     request<
       {

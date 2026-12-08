@@ -162,6 +162,18 @@ export const QUEUE_NAMES = {
   // UPWORK_*_SYNC queue above: this isn't scoped to one connection's own
   // proposals/invites/rooms, it's the whole public marketplace.
   UPWORK_MARKET_JOBS_SYNC: "upwork-market-jobs-sync",
+  // Once-daily (12:00 PM PKT / 07:00 UTC) precompute of the Keyword & Skill
+  // Research report across every real category/subcategory (Part:
+  // all-categories keyword research rebuild, 2026-12-08, explicit user
+  // request -- "make sure that the data gets updated on daily basis, like
+  // at 12 pm pkt, so that we can control the api usage"). Separate from
+  // UPWORK_MARKET_JOBS_SYNC above: that one pulls raw postings from
+  // Upwork's live API hourly; this one only re-aggregates this app's own
+  // already-synced table, on a much coarser cron schedule since the report
+  // got heavy enough (every category, not a curated 7-niche list) that
+  // computing it live on every page view stopped making sense. See
+  // market-jobs-keyword-snapshot.worker.ts.
+  MARKET_JOBS_KEYWORD_SNAPSHOT: "market-jobs-keyword-snapshot",
   // Retries a DISCONNECTED (not LOGGED_OUT -- that needs a human to re-scan
   // a QR) WhatsAppQrSession's Baileys socket with a short fixed cooldown
   // (Part: WhatsApp Team Inbox, 2026-10-26) -- same shape as

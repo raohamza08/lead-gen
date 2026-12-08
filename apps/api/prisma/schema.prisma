@@ -243,6 +243,7 @@ model Organization {
   upworkDiscoveredJobs          UpworkDiscoveredJob[]
   upworkInviteProposalDrafts    UpworkInviteProposalDraft[]
   upworkMarketJobPostings       UpworkMarketJobPosting[]
+  marketJobsKeywordSnapshots    MarketJobsKeywordSnapshot[]
 
   @@map("organizations")
 }
@@ -3780,6 +3781,42 @@ model UpworkMarketJobPosting {
   @@index([orgId, hourlyBudgetMinValue])
   @@index([orgId, totalApplicants])
   @@map("upwork_market_job_postings")
+}
+
+/// Precomputed daily snapshot of the "Keyword & skill research" report
+/// (Part: all-categories keyword research rebuild, 2026-12-08, explicit
+/// user request — "there are too much niches that are not covered... i
+/// want all the data and the max data... make sure that the data gets
+/// updated on daily basis, like at 12 pm pkt, so that we can control the
+/// api usage"). Computing this live on every page load stopped making
+/// sense once it covers every real category/subcategory instead of a
+/// curated 7-niche list — MarketJobsKeywordSnapshotWorker regenerates one
+/// row per (org, rangeKey) once a day; the API just reads whatever's
+/// here. `data` holds the entire nested report (categories,
+/// subcategories, boosting keywords, cross-category opportunities) as
+/// one JSON blob — a report snapshot, not a queryable entity, so one wide
+/// JSON column beats a dozen new relational tables for what's
+/// fundamentally a cache.
+model MarketJobsKeywordSnapshot {
+  id    String       @id @default(uuid())
+  orgId String       @map("org_id")
+  org   Organization @relation(fields: [orgId], references: [id])
+
+  /// "LAST_WEEK" | "LAST_MONTH" | "LAST_QUARTER" | "ALL_TIME" -- see
+  /// MarketJobsKeywordSnapshotService's SNAPSHOT_RANGE_KEYS. Deliberately a
+  /// small fixed set, not the full MarketJobsRangeName list this module's
+  /// other endpoints support -- the whole point of a daily snapshot is a
+  /// bounded number of precomputed reports, not an arbitrary live query.
+  rangeKey String @map("range_key")
+
+  rangeFrom   DateTime @map("range_from")
+  rangeTo     DateTime @map("range_to")
+  generatedAt DateTime @default(now()) @map("generated_at")
+
+  data Json
+
+  @@unique([orgId, rangeKey])
+  @@map("market_jobs_keyword_snapshots")
 }
 
 /// One row per generated cover letter (Part: Upwork Proposal Writing) — an

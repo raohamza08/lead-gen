@@ -13,6 +13,8 @@ import { JobMarketPasswordService } from "./job-market-password.service";
 import { JobMarketUnlockGuard } from "./job-market-unlock.guard";
 import { MarketJobsSearchService } from "./market-jobs-search.service";
 import { MarketJobsSearchQueryDto } from "./dto/market-jobs-search-query.dto";
+import { MarketJobsKeywordSnapshotService, SNAPSHOT_RANGE_KEYS, SnapshotRangeKey } from "./market-jobs-keyword-snapshot.service";
+import { IsIn, IsOptional } from "class-validator";
 
 class SetJobMarketPasswordDto {
   @IsString() password!: string;
@@ -20,6 +22,10 @@ class SetJobMarketPasswordDto {
 
 class UnlockJobMarketDto {
   @IsString() password!: string;
+}
+
+class KeywordResearchQueryDto {
+  @IsOptional() @IsIn(SNAPSHOT_RANGE_KEYS) range?: SnapshotRangeKey;
 }
 
 /** Job Market Analytics domain (Part: Job Market Analytics, 2026-12-01) --
@@ -40,6 +46,7 @@ export class MarketJobsAnalyticsController {
     private readonly analytics: MarketJobsAnalyticsService,
     private readonly passwords: JobMarketPasswordService,
     private readonly search: MarketJobsSearchService,
+    private readonly keywordSnapshots: MarketJobsKeywordSnapshotService,
   ) {}
 
   @Get("market-jobs/password-status")
@@ -79,18 +86,28 @@ export class MarketJobsAnalyticsController {
     return this.analytics.getOverview(user.orgId, { range, from, to });
   }
 
-  /** Per-niche keyword/skill research (Part: Job Market Keyword Research,
-   *  2026-12-02) -- see MarketJobsAnalyticsService.getKeywordResearch's own
-   *  docblock. */
+  /** Keyword/skill research across every real category & subcategory
+   *  (Part: all-categories keyword research rebuild, 2026-12-08) -- reads
+   *  a precomputed daily snapshot (MarketJobsKeywordSnapshotService),
+   *  generating one on first-ever request if the daily cron hasn't run
+   *  yet for this org. Only the 4 SNAPSHOT_RANGE_KEYS are supported here
+   *  (not the full MarketJobsRangeName range this controller's other
+   *  routes take) -- see that const's own docblock for why. */
   @Get("market-jobs/keyword-research")
   @UseGuards(JobMarketUnlockGuard)
-  keywordResearch(
-    @CurrentUser() user: JwtClaims,
-    @Query("range") range?: MarketJobsRangeName,
-    @Query("from") from?: string,
-    @Query("to") to?: string,
-  ) {
-    return this.analytics.getKeywordResearch(user.orgId, { range, from, to });
+  keywordResearch(@CurrentUser() user: JwtClaims, @Query() query: KeywordResearchQueryDto) {
+    return this.keywordSnapshots.getSnapshot(user.orgId, query.range ?? "ALL_TIME");
+  }
+
+  /** Manual "Refresh now" (Part: all-categories keyword research rebuild,
+   *  2026-12-08) -- the daily cron is the primary path; this lets someone
+   *  force a recompute without waiting for the next 12pm PKT tick, same
+   *  spirit as the niche filter's own "Run now" button elsewhere in the
+   *  app. */
+  @Post("market-jobs/keyword-research/refresh")
+  @UseGuards(JobMarketUnlockGuard)
+  refreshKeywordResearch(@CurrentUser() user: JwtClaims, @Query() query: KeywordResearchQueryDto) {
+    return this.keywordSnapshots.generateForRange(user.orgId, query.range ?? "ALL_TIME");
   }
 
   @Get("market-jobs/recent")

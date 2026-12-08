@@ -10,6 +10,9 @@ import { MarketJobsSyncService } from "./market-jobs-sync.service";
 import { MarketJobsSearchService } from "./market-jobs-search.service";
 import { JobMarketPasswordService } from "./job-market-password.service";
 import { JobMarketUnlockGuard } from "./job-market-unlock.guard";
+import { MarketJobsKeywordSnapshotService } from "./market-jobs-keyword-snapshot.service";
+import { MarketJobsKeywordSnapshotQueue } from "./market-jobs-keyword-snapshot.queue";
+import { MarketJobsKeywordSnapshotWorker } from "./market-jobs-keyword-snapshot.worker";
 
 /** Job Market Analytics domain (Part: Job Market Analytics, 2026-12-01,
  *  explicit user request) -- LIVE. Self-contained, same shape as every
@@ -28,6 +31,9 @@ import { JobMarketUnlockGuard } from "./job-market-unlock.guard";
     MarketJobsSearchService,
     JobMarketPasswordService,
     JobMarketUnlockGuard,
+    MarketJobsKeywordSnapshotService,
+    MarketJobsKeywordSnapshotQueue,
+    MarketJobsKeywordSnapshotWorker,
   ],
   exports: [MarketJobsAnalyticsService],
 })

@@ -10,6 +10,11 @@ import {
   KeywordResearchTerm,
   KeywordResearchTrigram,
   KeywordResearchSkill,
+  KeywordResearchBucket,
+  KeywordResearchCategory,
+  KeywordResearchOpportunity,
+  BoostingKeyword,
+  KeywordResearchRangeKey,
 } from "../../../../lib/api-client";
 import { JobMarketPasswordGate } from "../../../../components/job-market-password-gate";
 import {
@@ -219,6 +224,201 @@ function PlainCountList({ title, items, limit = 8 }: { title: string; items: { l
   );
 }
 
+const KEYWORD_RANGE_OPTIONS: { value: KeywordResearchRangeKey; label: string }[] = [
+  { value: "LAST_WEEK", label: "Last Week" },
+  { value: "LAST_MONTH", label: "Last Month" },
+  { value: "LAST_QUARTER", label: "Last Quarter (3mo)" },
+  { value: "ALL_TIME", label: "All Time" },
+];
+
+/** "What boosting keywords are working properly" (Part: all-categories
+ *  keyword research rebuild, 2026-12-08, explicit user request) -- the
+ *  headline answer for each category/subcategory, shown even when the
+ *  card itself is collapsed, since this is the one thing meant to drive
+ *  "which category and subcategory should I select." */
+function BoostingKeywordList({ items }: { items: BoostingKeyword[] }) {
+  if (items.length === 0) return <p className="text-xs text-ink/40">Not enough data yet to call out specific keywords.</p>;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((k, i) => (
+        <span
+          key={i}
+          title={k.reason}
+          className={`max-w-full truncate rounded-full px-2.5 py-1 text-xs ${
+            k.type === "skill" ? "bg-accent/12 text-accent" : "bg-good/12 text-good"
+          }`}
+        >
+          {k.label} <span className="text-ink/40">· {k.reason}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Cross-category/subcategory "where to point your profile" shortlist
+ *  (Part: explicit user request -- "so that i know for which profile,
+ *  which category and subctegory i should select"). */
+function OpportunityList({ title, items }: { title: string; items: KeywordResearchOpportunity[] }) {
+  if (items.length === 0) return null;
+  return (
+    <SectionCard title={title} subtitle="Busy right now AND at-or-below-median competition — both conditions, not just volume.">
+      <div className="flex flex-col gap-2">
+        {items.map((o, i) => (
+          <div key={i} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--line)] px-3 py-2">
+            <div className="min-w-0">
+              <span className="text-sm font-medium text-ink">
+                {o.categoryLabel}
+                {o.subcategoryLabel && <span className="text-ink/50"> → {o.subcategoryLabel}</span>}
+              </span>
+            </div>
+            <span className="shrink-0 text-xs text-ink/55">{o.reason}</span>
+          </div>
+        ))}
+      </div>
+    </SectionCard>
+  );
+}
+
+function BucketStatsStrip({ bucket }: { bucket: KeywordResearchBucket }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink/55">
+      <span>
+        <span className="font-medium text-ink">{formatCompact(bucket.jobCount)}</span> jobs
+      </span>
+      {bucket.jobCountChangePct != null && (
+        <span className={bucket.jobCountChangePct > 0 ? "text-good" : bucket.jobCountChangePct < 0 ? "text-bad" : "text-ink/40"}>
+          {bucket.jobCountChangePct > 0 ? "▲" : bucket.jobCountChangePct < 0 ? "▼" : "–"} {Math.abs(bucket.jobCountChangePct)}% vs prior
+        </span>
+      )}
+      <span>~{bucket.avgJobsPostedPerDay}/day posted</span>
+      {bucket.avgApplicants != null && <span>~{bucket.avgApplicants} avg bids/job</span>}
+      {bucket.avgFixedBudget != null && <span>~${bucket.avgFixedBudget} avg fixed</span>}
+      {bucket.avgHourlyRate != null && <span>~${bucket.avgHourlyRate}/hr avg</span>}
+    </div>
+  );
+}
+
+function BucketDetail({ bucket }: { bucket: KeywordResearchBucket }) {
+  return (
+    <>
+      {bucket.suggestedTitle && (
+        <div className="mb-4 rounded-md border border-[rgb(var(--accent-rgb)/0.25)] bg-[rgb(var(--accent-rgb)/0.06)] px-3 py-2">
+          <div className="text-[10px] font-medium uppercase tracking-wide text-ink/50">Suggested profile title</div>
+          <div className="mt-0.5 text-sm font-medium text-accent">{bucket.suggestedTitle}</div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <TermList title="Title keywords (single word)" items={bucket.titleKeywords} />
+        <TermList title="Title phrases (2-word)" items={bucket.titlePhrases} />
+        <TrigramList title="Exact 3-word phrases" items={bucket.titleTrigrams} />
+        <SkillList title="Skills in demand" items={bucket.skills} />
+      </div>
+
+      <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <PlainCountList title="What clients ask for (description keywords)" items={bucket.descriptionKeywords} />
+        <PlainCountList title="Description phrases (2-word)" items={bucket.descriptionPhrases} />
+        <div className="min-w-0">
+          <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Skills often requested together</div>
+          {bucket.skillPairs.length === 0 ? (
+            <p className="text-xs text-ink/40">Not enough data yet.</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {bucket.skillPairs.slice(0, 12).map((p, i) => (
+                <span key={i} className="max-w-full truncate rounded-full bg-ink/8 px-2 py-0.5 text-[10px] text-ink/60">
+                  {p.a} + {p.b} <span className="text-ink/40">({p.count})</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {bucket.oldestPostingCovered && (
+        <p className="mt-4 text-[10px] text-ink/40">Based on postings back to {new Date(bucket.oldestPostingCovered).toLocaleDateString()}.</p>
+      )}
+    </>
+  );
+}
+
+/** One subcategory, nested inside its parent category card -- same
+ *  summary-always-visible / detail-on-expand shape as the category card
+ *  one level up, just smaller (Part: all-categories keyword research
+ *  rebuild, 2026-12-08). */
+function SubcategoryCard({ bucket }: { bucket: KeywordResearchBucket }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="min-w-0 rounded-lg border border-[var(--line)] p-4">
+      <div className="mb-1.5 flex flex-wrap items-start justify-between gap-2">
+        <h4 className="text-sm font-medium tracking-tight">{bucket.subcategoryLabel}</h4>
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="shrink-0 text-[11px] text-accent hover:underline">
+          {expanded ? "Hide details" : "Show full breakdown"}
+        </button>
+      </div>
+      <BucketStatsStrip bucket={bucket} />
+      <div className="mt-3">
+        <BoostingKeywordList items={bucket.boostingKeywords} />
+      </div>
+      {expanded && (
+        <div className="mt-4">
+          <BucketDetail bucket={bucket} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Top-level category card -- covers EVERY real category/subcategory now
+ *  (Part: all-categories keyword research rebuild, 2026-12-08, explicit
+ *  user request -- "there are too much niches that are not covered...
+ *  make sure that in this section we got all the niches data"), not a
+ *  curated 7-niche list. Collapsed by default past the summary + boosting
+ *  keywords, since there can now be dozens of these. */
+function CategoryCard({ category }: { category: KeywordResearchCategory }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="card p-5">
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <h3 className="text-sm font-semibold tracking-tight">{category.categoryLabel}</h3>
+        <button type="button" onClick={() => setExpanded((v) => !v)} className="shrink-0 text-xs text-accent hover:underline">
+          {expanded ? "Hide details" : "Show full keyword breakdown"}
+        </button>
+      </div>
+      <BucketStatsStrip bucket={category} />
+
+      {category.jobCount === 0 ? (
+        <p className="mt-3 text-xs text-ink/45">No postings synced yet for this category in the selected window.</p>
+      ) : (
+        <>
+          <div className="mt-3">
+            <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Boosting keywords</div>
+            <BoostingKeywordList items={category.boostingKeywords} />
+          </div>
+
+          {expanded && (
+            <div className="mt-5 border-t border-[var(--line)] pt-5">
+              <BucketDetail bucket={category} />
+
+              {category.subcategories.length > 0 && (
+                <div className="mt-5">
+                  <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-ink/55">
+                    Sub-categories ({category.subcategories.length})
+                  </h4>
+                  <div className="flex flex-col gap-3">
+                    {category.subcategories.map((sub) => (
+                      <SubcategoryCard key={sub.key} bucket={sub} />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function AdminPasswordSettings() {
   const queryClient = useQueryClient();
   const [password, setPassword] = useState("");
@@ -329,11 +529,30 @@ function JobMarketAnalyticsContent() {
     queryFn: () => api.getMarketJobsRecent(filter, 200),
     enabled: connected,
   });
+  // Keyword research has its OWN range control, deliberately decoupled
+  // from the `filter` driving Overview/Recent above (Part: all-categories
+  // keyword research rebuild, 2026-12-08, explicit user request to make
+  // this a once-a-day precomputed snapshot) -- only 4 windows are ever
+  // cached, so letting this section inherit the page's full hour/day/
+  // custom range selector would just mean most choices fall through to a
+  // live recompute anyway, defeating the point of caching it.
+  const [keywordRange, setKeywordRange] = useState<KeywordResearchRangeKey>("LAST_MONTH");
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
   const keywordResearchQuery = useQuery({
-    queryKey: ["market-jobs-keyword-research", filter],
-    queryFn: () => api.getMarketJobsKeywordResearch(filter),
+    queryKey: ["market-jobs-keyword-research", keywordRange],
+    queryFn: () => api.getMarketJobsKeywordResearch(keywordRange),
     enabled: connected,
   });
+  async function refreshKeywordResearch() {
+    setRefreshing(true);
+    try {
+      await api.refreshMarketJobsKeywordResearch(keywordRange);
+      await queryClient.invalidateQueries({ queryKey: ["market-jobs-keyword-research", keywordRange] });
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   const overview = overviewQuery.data;
 
@@ -570,84 +789,65 @@ function JobMarketAnalyticsContent() {
         </SectionCard>
       </div>
 
-      <SectionCard
-        title="Keyword & skill research by niche"
-        subtitle="What clients actually type in job titles and descriptions, and tag as required skills — real phrases from real postings, with trend vs. the prior period, average proposals, and (for skills) average pay. Updates automatically as new postings sync in."
-      >
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold tracking-tight">Keyword & skill research — every category</h2>
+            <p className="mt-0.5 max-w-2xl text-xs text-ink/55">
+              Real phrases from real postings across every category and sub-category Upwork actually has (not a curated
+              shortlist), with trend, average bids/job, average pay, and a plain-language &ldquo;boosting keywords&rdquo; shortlist per
+              bucket. Precomputed once daily at 12:00 PM PKT — not live on every page load — so this can stay this detailed
+              without hammering the database on every visit.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <select
+              value={keywordRange}
+              onChange={(e) => setKeywordRange(e.target.value as KeywordResearchRangeKey)}
+              className="h-8 rounded-md border border-[var(--line)] bg-transparent px-2.5 text-xs text-ink/70"
+            >
+              {KEYWORD_RANGE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={refreshKeywordResearch}
+              disabled={refreshing}
+              className="h-8 rounded-md border border-[var(--line)] px-3 text-xs text-ink/70 transition-colors hover:bg-ink/5 disabled:opacity-50"
+            >
+              {refreshing ? "Refreshing…" : "Refresh now"}
+            </button>
+          </div>
+        </div>
+
+        {keywordResearchQuery.data && (
+          <p className="text-[11px] text-ink/40">
+            Last updated {new Date(keywordResearchQuery.data.generatedAt).toLocaleString()} · {keywordResearchQuery.data.categoryCount}{" "}
+            categories · {keywordResearchQuery.data.subcategoryCount} sub-categories · {formatCompact(keywordResearchQuery.data.totalJobCount)}{" "}
+            jobs in this window.
+          </p>
+        )}
+
         {keywordResearchQuery.isLoading ? (
           <p className="py-6 text-center text-xs text-ink/45">Loading…</p>
         ) : (
-          <div className="flex flex-col gap-5">
-            {(keywordResearchQuery.data?.niches ?? []).map((niche) => (
-              <div key={niche.key} className="card p-5">
-                <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-                  <h3 className="text-sm font-semibold tracking-tight">{niche.label}</h3>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="text-xs text-ink/50">{formatCompact(niche.jobCount)} jobs</span>
-                    {niche.jobCountChangePct != null && (
-                      <span
-                        className={`text-[10px] font-medium ${
-                          niche.jobCountChangePct > 0 ? "text-good" : niche.jobCountChangePct < 0 ? "text-bad" : "text-ink/40"
-                        }`}
-                        title="Postings this window vs. the immediately preceding equal-length window"
-                      >
-                        {niche.jobCountChangePct > 0 ? "▲" : niche.jobCountChangePct < 0 ? "▼" : "–"} {Math.abs(niche.jobCountChangePct)}% vs prior period
-                      </span>
-                    )}
-                  </div>
-                </div>
+          <>
+            <div className="grid gap-6 lg:grid-cols-2">
+              <OpportunityList title="Best categories to target" items={keywordResearchQuery.data?.topCategoryOpportunities ?? []} />
+              <OpportunityList title="Best sub-categories to target" items={keywordResearchQuery.data?.topSubcategoryOpportunities ?? []} />
+            </div>
 
-                {niche.jobCount === 0 ? (
-                  <p className="text-xs text-ink/45">No postings synced yet for this niche in the selected window.</p>
-                ) : (
-                  <>
-                    {niche.suggestedTitle && (
-                      <div className="mb-4 rounded-md border border-[rgb(var(--accent-rgb)/0.25)] bg-[rgb(var(--accent-rgb)/0.06)] px-3 py-2">
-                        <div className="text-[10px] font-medium uppercase tracking-wide text-ink/50">Suggested profile title</div>
-                        <div className="mt-0.5 text-sm font-medium text-accent">{niche.suggestedTitle}</div>
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-                      <TermList title="Title keywords (single word)" items={niche.titleKeywords} />
-                      <TermList title="Title phrases (2-word)" items={niche.titlePhrases} />
-                      <TrigramList title="Exact 3-word phrases" items={niche.titleTrigrams} />
-                      <SkillList title="Skills in demand" items={niche.skills} />
-                    </div>
-
-                    <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                      <PlainCountList title="What clients ask for (description keywords)" items={niche.descriptionKeywords} />
-                      <PlainCountList title="Description phrases (2-word)" items={niche.descriptionPhrases} />
-                      <div className="min-w-0">
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">
-                          Skills often requested together
-                        </div>
-                        {niche.skillPairs.length === 0 ? (
-                          <p className="text-xs text-ink/40">Not enough data yet.</p>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {niche.skillPairs.slice(0, 12).map((p, i) => (
-                              <span key={i} className="max-w-full truncate rounded-full bg-ink/8 px-2 py-0.5 text-[10px] text-ink/60">
-                                {p.a} + {p.b} <span className="text-ink/40">({p.count})</span>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {niche.oldestPostingCovered && (
-                      <p className="mt-4 text-[10px] text-ink/40">
-                        Based on postings back to {new Date(niche.oldestPostingCovered).toLocaleDateString()}.
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
+            <div className="flex flex-col gap-5">
+              {(keywordResearchQuery.data?.categories ?? []).map((category) => (
+                <CategoryCard key={category.key} category={category} />
+              ))}
+            </div>
+          </>
         )}
-      </SectionCard>
+      </div>
 
       <SectionCard title="Recently captured postings" subtitle="Newest first, within the selected date range above (capped at 200 rows)">
         <DataTable

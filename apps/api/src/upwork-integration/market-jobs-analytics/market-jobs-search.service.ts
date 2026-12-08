@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../common/prisma/prisma.service";
 import { MarketJobsSearchQueryDto } from "./dto/market-jobs-search-query.dto";
-import { humanizeSkill } from "./market-jobs-analytics.service";
+import { humanizeSkill } from "./market-jobs-text.util";
 
 const DEFAULT_PAGE_SIZE = 25;
 const HOUR_MS = 60 * 60 * 1000;
