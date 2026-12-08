@@ -32,6 +32,38 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_TERM_COUNT = 3;
 const MIN_OPPORTUNITY_JOB_COUNT = 10;
 
+/** Real incident, 2026-12-08: generating ALL_TIME on this 2GB box OOM-killed
+ *  the API in a crash loop (`FATAL ERROR: Ineffective mark-compacts near
+ *  heap limit`) within ~30-90s of each restart, every time someone opened
+ *  the page and the browser retried against the freshly-restarted process.
+ *  The raw row array itself (~13k rows, title+description+skills) is only
+ *  ~15-25MB -- NOT the actual hog. The real driver is unbounded Map growth:
+ *  every one of potentially 100+ category/subcategory buckets accumulates
+ *  its OWN title-word/phrase/trigram/description-word/phrase/skill/
+ *  skill-pair Maps, and trigram cardinality in particular grows close to
+ *  linearly with total words processed (each row contributes ~N-2 mostly-
+ *  unique trigrams) -- across the whole ALL_TIME dataset this reaches
+ *  millions of distinct Map entries, each with real V8 object overhead.
+ *
+ *  Fix: every row still counts toward the bucket's real aggregate stats
+ *  (jobCount, avg applicants, avg budget, posting rate) -- those are O(1)
+ *  per row and cheap regardless of scale. Only the expensive TEXT MINING
+ *  (tokenize/bigram/trigram/skill/skill-pair) is capped to this many of
+ *  the most-recently-published rows PER BUCKET (the main `rows` query is
+ *  ordered newest-first) -- past the cap, a row still counts but is no
+ *  longer fed into the word/phrase Maps. 1,500 real postings is already
+ *  far more than enough to find genuinely common keywords/skills; it just
+ *  refuses to keep growing the Maps past that for an oversized bucket. */
+const TEXT_MINING_SAMPLE_CAP = 1500;
+/** Bounds C(n,2) skill-pair growth for the rare posting tagged with an
+ *  unusually large skills list -- 12 skills is already 66 pairs, plenty. */
+const MAX_SKILLS_FOR_PAIRING = 12;
+/** Each description is tokenized in full before this slice happens
+ *  (tokenizeText has no length limit of its own), so this also bounds how
+ *  much per-row CPU/words a single long description can contribute --
+ *  lowered from an earlier 400 specifically by this incident. */
+const DESCRIPTION_TOKEN_CAP = 150;
+
 type FullRow = {
   title: string;
   description: string;
@@ -122,19 +154,29 @@ function accumulateRow(b: BucketAgg, r: FullRow): void {
   }
   if (!b.oldest || r.publishedDateTime < b.oldest) b.oldest = r.publishedDateTime;
 
+  // Every row counts toward the real aggregate stats above regardless of
+  // scale (cheap, O(1)) -- but the expensive word/phrase/trigram/skill-pair
+  // mining below is capped per bucket (see TEXT_MINING_SAMPLE_CAP's own
+  // docblock -- this is the actual fix for the 2026-12-08 OOM incident).
+  // `rows` is fetched newest-first, so "first N encountered" means the N
+  // most recently published postings in this bucket, not an arbitrary mix.
+  if (b.jobCount > TEXT_MINING_SAMPLE_CAP) return;
+
   const titleWords = tokenizeText(r.title);
   for (const w of titleWords) bump(b.titleWordAcc, w, r);
   for (const p of bigramsOf(titleWords)) bump(b.titlePhraseAcc, p, r);
   for (const t of trigramsOf(titleWords)) bump(b.titleTrigramAcc, t, r);
 
-  // Capped -- descriptions can run long, the first few hundred tokens
-  // already carry the real requirements.
-  const descTokens = tokenizeText(r.description).slice(0, 400);
+  // Capped -- descriptions can run long, the first ~150 tokens already
+  // carry the real requirements, and this bounds per-row phrase/trigram
+  // cardinality too (lowered from 400 by the same OOM incident).
+  const descTokens = tokenizeText(r.description).slice(0, DESCRIPTION_TOKEN_CAP);
   for (const w of descTokens) b.descWords.set(w, (b.descWords.get(w) ?? 0) + 1);
   for (const p of bigramsOf(descTokens)) b.descPhrases.set(p, (b.descPhrases.get(p) ?? 0) + 1);
 
   for (const s of r.skills) bump(b.skillAcc, s, r);
-  for (const [a, c] of skillPairsOf(r.skills)) {
+  const pairSkills = r.skills.length > MAX_SKILLS_FOR_PAIRING ? r.skills.slice(0, MAX_SKILLS_FOR_PAIRING) : r.skills;
+  for (const [a, c] of skillPairsOf(pairSkills)) {
     const key = `${a}|${c}`;
     b.skillPairCounts.set(key, (b.skillPairCounts.get(key) ?? 0) + 1);
   }
@@ -265,6 +307,11 @@ export class MarketJobsKeywordSnapshotService {
     const [rows, prevRows] = await Promise.all([
       this.prisma.upworkMarketJobPosting.findMany({
         where: { orgId, publishedDateTime: { gte: from, lte: to } },
+        // Newest-first (Part: 2026-12-08 OOM fix) -- accumulateRow's
+        // per-bucket TEXT_MINING_SAMPLE_CAP relies on "first N encountered"
+        // meaning the N most recently published postings in that bucket,
+        // not an arbitrary mix.
+        orderBy: { publishedDateTime: "desc" },
         select: {
           title: true,
           description: true,
