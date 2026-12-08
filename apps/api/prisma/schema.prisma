@@ -244,6 +244,7 @@ model Organization {
   upworkInviteProposalDrafts    UpworkInviteProposalDraft[]
   upworkMarketJobPostings       UpworkMarketJobPosting[]
   marketJobsKeywordSnapshots    MarketJobsKeywordSnapshot[]
+  marketJobsKeywordSnapshotHistory MarketJobsKeywordSnapshotHistory[]
 
   @@map("organizations")
 }
@@ -3817,6 +3818,42 @@ model MarketJobsKeywordSnapshot {
 
   @@unique([orgId, rangeKey])
   @@map("market_jobs_keyword_snapshots")
+}
+
+/// Append-only history of every generated Keyword & Skill Research
+/// snapshot (Part: keyword research history, 2026-12-08, explicit user
+/// request — "create a module in which i can see the history as well",
+/// asked right after learning MarketJobsKeywordSnapshot above overwrites
+/// in place and keeps no past versions). One new row every time
+/// MarketJobsKeywordSnapshotService.generateForRange runs (the daily
+/// 12pm-PKT cron, a manual "Refresh now", or a lazy first-generate) --
+/// unlike MarketJobsKeywordSnapshot's `@@unique([orgId, rangeKey])`
+/// upsert, there's no unique constraint here on purpose. `totalJobCount`/
+/// `categoryCount`/`subcategoryCount` are denormalized out of `data` as
+/// real columns specifically so the history LIST view can be cheap (no
+/// JSON fetch) -- only opening one specific entry reads its full `data`.
+/// Pruned to the most recent HISTORY_RETENTION_COUNT rows per
+/// (org, rangeKey) after every insert so this can't grow unbounded on a
+/// RAM-constrained box that's already had one real OOM incident in this
+/// same module.
+model MarketJobsKeywordSnapshotHistory {
+  id    String       @id @default(uuid())
+  orgId String       @map("org_id")
+  org   Organization @relation(fields: [orgId], references: [id])
+
+  rangeKey    String   @map("range_key")
+  rangeFrom   DateTime @map("range_from")
+  rangeTo     DateTime @map("range_to")
+  generatedAt DateTime @default(now()) @map("generated_at")
+
+  totalJobCount   Int @map("total_job_count")
+  categoryCount   Int @map("category_count")
+  subcategoryCount Int @map("subcategory_count")
+
+  data Json
+
+  @@index([orgId, rangeKey, generatedAt])
+  @@map("market_jobs_keyword_snapshot_history")
 }
 
 /// One row per generated cover letter (Part: Upwork Proposal Writing) — an

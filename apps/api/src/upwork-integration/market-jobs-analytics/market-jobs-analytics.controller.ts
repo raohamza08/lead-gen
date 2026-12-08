@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Patch, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { ModuleAccessGuard } from "../../common/guards/module-access.guard";
@@ -108,6 +108,27 @@ export class MarketJobsAnalyticsController {
   @UseGuards(JobMarketUnlockGuard)
   refreshKeywordResearch(@CurrentUser() user: JwtClaims, @Query() query: KeywordResearchQueryDto) {
     return this.keywordSnapshots.generateForRange(user.orgId, query.range ?? "ALL_TIME");
+  }
+
+  /** History module (Part: keyword research history, 2026-12-08, explicit
+   *  user request -- "create a module in which i can see the history as
+   *  well," asked right after learning the main snapshot overwrites in
+   *  place). Lightweight list -- see
+   *  MarketJobsKeywordSnapshotService.listHistory's own docblock for why
+   *  it never returns the full `data` blob. */
+  @Get("market-jobs/keyword-research/history")
+  @UseGuards(JobMarketUnlockGuard)
+  keywordResearchHistory(@CurrentUser() user: JwtClaims, @Query() query: KeywordResearchQueryDto, @Query("limit") limit?: string) {
+    return this.keywordSnapshots.listHistory(user.orgId, query.range ?? "ALL_TIME", limit ? Number(limit) : undefined);
+  }
+
+  /** One specific historical snapshot's full report, for the History
+   *  module's detail view -- same shape as the live keyword-research
+   *  endpoint's response. */
+  @Get("market-jobs/keyword-research/history/:id")
+  @UseGuards(JobMarketUnlockGuard)
+  keywordResearchHistoryEntry(@CurrentUser() user: JwtClaims, @Param("id") id: string) {
+    return this.keywordSnapshots.getHistoryEntry(user.orgId, id);
   }
 
   @Get("market-jobs/recent")

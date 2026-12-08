@@ -148,9 +148,29 @@ export interface KeywordResearchOpportunity {
   avgFixedBudget: number | null;
   avgHourlyRate: number | null;
   reason: string;
+  /** Top keywords for THIS category/subcategory, right on the
+   *  recommendation itself (Part: explicit user report, 2026-12-08 —
+   *  "when i try to boost my profile, i couldn't see anything that helps
+   *  me in checking the sub category") -- previously you had to dig into
+   *  that bucket's own collapsed card to find what to actually type. */
+  boostingKeywords: BoostingKeyword[];
 }
 
 export type KeywordResearchRangeKey = "LAST_WEEK" | "LAST_MONTH" | "LAST_QUARTER" | "ALL_TIME";
+
+/** One row in the History module's list (Part: keyword research history,
+ *  2026-12-08) -- lightweight on purpose, no full report per entry; see
+ *  MarketJobsKeywordSnapshotService.listHistory's own docblock. */
+export interface KeywordResearchHistoryEntry {
+  id: string;
+  rangeKey: KeywordResearchRangeKey;
+  rangeFrom: string;
+  rangeTo: string;
+  generatedAt: string;
+  totalJobCount: number;
+  categoryCount: number;
+  subcategoryCount: number;
+}
 
 export interface KeywordResearchSnapshot {
   rangeKey: KeywordResearchRangeKey;
@@ -1307,6 +1327,24 @@ export const api = {
     request<KeywordResearchSnapshot>(
       `/upwork-api/market-jobs/keyword-research/refresh${range ? `?range=${range}` : ""}`,
       { method: "POST", headers: jobMarketUnlockHeaders() },
+    ),
+  // History module (Part: keyword research history, 2026-12-08, explicit
+  // user request -- "create a module in which i can see the history as
+  // well," asked right after learning the main snapshot overwrites in
+  // place). List is lightweight (no full report per entry); open one
+  // entry's full report via getMarketJobsKeywordResearchHistoryEntry.
+  getMarketJobsKeywordResearchHistory: (range: KeywordResearchRangeKey, limit?: number) => {
+    const params = new URLSearchParams({ range });
+    if (limit) params.set("limit", String(limit));
+    return request<KeywordResearchHistoryEntry[]>(
+      `/upwork-api/market-jobs/keyword-research/history?${params.toString()}`,
+      { headers: jobMarketUnlockHeaders() },
+    );
+  },
+  getMarketJobsKeywordResearchHistoryEntry: (id: string) =>
+    request<KeywordResearchSnapshot>(
+      `/upwork-api/market-jobs/keyword-research/history/${id}`,
+      { headers: jobMarketUnlockHeaders() },
     ),
   getMarketJobsRecent: (filter?: MarketJobsRangeFilter, limit?: number) =>
     request<

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../common/prisma/prisma.service";
 import { resolveMarketJobsRange } from "./market-jobs-date-range";
@@ -63,6 +63,13 @@ const MAX_SKILLS_FOR_PAIRING = 12;
  *  much per-row CPU/words a single long description can contribute --
  *  lowered from an earlier 400 specifically by this incident. */
 const DESCRIPTION_TOKEN_CAP = 150;
+
+/** Part: keyword research history, 2026-12-08 -- bounds
+ *  MarketJobsKeywordSnapshotHistory's growth per (org, rangeKey). At one
+ *  generation/day this is ~3 months of real history; manual "Refresh now"
+ *  clicks use up slots faster, which is an acceptable trade (an honest log
+ *  of what was actually generated, not padded out to exactly N days). */
+const HISTORY_RETENTION_COUNT = 90;
 
 type FullRow = {
   title: string;
@@ -450,6 +457,16 @@ export class MarketJobsKeywordSnapshotService {
         .slice(0, 12);
     };
 
+    // `boostingKeywords` included directly on each opportunity (Part:
+    // explicit user report, 2026-12-08 -- "when i try to boost my profile,
+    // i couldn't see anything that helps me in checking the sub category"):
+    // knowing WHICH category/subcategory to target is only half the
+    // answer -- without the actual keywords right there, picking a
+    // subcategory on Upwork's own Boost feature still meant digging back
+    // into that subcategory's own (collapsed-by-default) card to find what
+    // to actually type. Capped to 5 -- this is a recommendation surface,
+    // not the full keyword breakdown (still available on the bucket's own
+    // card for that).
     const topCategoryOpportunities = rankOpportunities(categories).map((b) => ({
       categorySlug: b.categorySlug,
       categoryLabel: b.categoryLabel,
@@ -461,6 +478,7 @@ export class MarketJobsKeywordSnapshotService {
       avgFixedBudget: b.avgFixedBudget,
       avgHourlyRate: b.avgHourlyRate,
       reason: opportunityReason(b),
+      boostingKeywords: b.boostingKeywords.slice(0, 5),
     }));
     const allSubcategoryResults = [...subResultsByCategory.values()].flat();
     const topSubcategoryOpportunities = rankOpportunities(allSubcategoryResults).map((b) => ({
@@ -474,6 +492,7 @@ export class MarketJobsKeywordSnapshotService {
       avgFixedBudget: b.avgFixedBudget,
       avgHourlyRate: b.avgHourlyRate,
       reason: opportunityReason(b),
+      boostingKeywords: b.boostingKeywords.slice(0, 5),
     }));
 
     const data = {
@@ -494,10 +513,78 @@ export class MarketJobsKeywordSnapshotService {
       create: { orgId, rangeKey, rangeFrom: from, rangeTo: to, data: data as unknown as Prisma.InputJsonValue },
       update: { rangeFrom: from, rangeTo: to, generatedAt: new Date(), data: data as unknown as Prisma.InputJsonValue },
     });
+    await this.recordHistory(orgId, rangeKey, from, to, rows.length, categories.length, allSubcategoryResults.length, data);
 
     this.logger.log(
       `Keyword snapshot generated for org ${orgId}, range ${rangeKey}: ${categories.length} categories, ${allSubcategoryResults.length} subcategories, ${rows.length} jobs.`,
     );
     return data;
+  }
+
+  /** Part: keyword research history, 2026-12-08, explicit user request --
+   *  "create a module in which i can see the history as well," asked right
+   *  after learning the main snapshot table overwrites in place. Every
+   *  generation (daily cron, manual refresh, or lazy first-generate) gets
+   *  its own permanent row here; pruned back to HISTORY_RETENTION_COUNT per
+   *  (org, rangeKey) right after insert so this can't grow unbounded. */
+  private async recordHistory(
+    orgId: string,
+    rangeKey: SnapshotRangeKey,
+    from: Date,
+    to: Date,
+    totalJobCount: number,
+    categoryCount: number,
+    subcategoryCount: number,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    await this.prisma.marketJobsKeywordSnapshotHistory.create({
+      data: {
+        orgId,
+        rangeKey,
+        rangeFrom: from,
+        rangeTo: to,
+        totalJobCount,
+        categoryCount,
+        subcategoryCount,
+        data: data as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    const stale = await this.prisma.marketJobsKeywordSnapshotHistory.findMany({
+      where: { orgId, rangeKey },
+      orderBy: { generatedAt: "desc" },
+      skip: HISTORY_RETENTION_COUNT,
+      select: { id: true },
+    });
+    if (stale.length > 0) {
+      await this.prisma.marketJobsKeywordSnapshotHistory.deleteMany({ where: { id: { in: stale.map((s) => s.id) } } });
+    }
+  }
+
+  /** Lightweight list for the History module's browse view -- deliberately
+   *  excludes `data` (the heavy JSON blob); only getHistoryEntry below
+   *  fetches one entry's full report. */
+  async listHistory(orgId: string, rangeKey: SnapshotRangeKey, limit = 60) {
+    return this.prisma.marketJobsKeywordSnapshotHistory.findMany({
+      where: { orgId, rangeKey },
+      orderBy: { generatedAt: "desc" },
+      take: Math.min(Math.max(limit, 1), HISTORY_RETENTION_COUNT),
+      select: {
+        id: true,
+        rangeKey: true,
+        rangeFrom: true,
+        rangeTo: true,
+        generatedAt: true,
+        totalJobCount: true,
+        categoryCount: true,
+        subcategoryCount: true,
+      },
+    });
+  }
+
+  async getHistoryEntry(orgId: string, id: string) {
+    const entry = await this.prisma.marketJobsKeywordSnapshotHistory.findFirst({ where: { id, orgId } });
+    if (!entry) throw new NotFoundException("Snapshot not found.");
+    return entry.data as Record<string, unknown>;
   }
 }

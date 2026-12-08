@@ -569,6 +569,7 @@ const WORKSPACES: Workspace[] = [
           { href: "/upwork-agency/jobs", label: "Marketplace Jobs", moduleFlag: "upworkAgencyJobsAccess", icon: RssIcon },
           { href: "/upwork-agency/enterprise-jobs", label: "Enterprise Jobs", moduleFlag: "upworkAgencyJobsAccess", icon: RssIcon },
           { href: "/upwork-agency/job-market", label: "Job Market Analytics", moduleFlag: "jobMarketAnalyticsAccess", icon: ChartIcon },
+          { href: "/upwork-agency/job-market-history", label: "Job Market History", moduleFlag: "jobMarketAnalyticsAccess", icon: ClockIcon },
           { href: "/upwork-agency/ontology", label: "Ontology", moduleFlag: "upworkAgencyOntologyAccess", icon: TagIcon },
           // Agency Tools (Part: Upwork API integration, 2026-10-23) — real
           // capabilities found via live schema introspection, gated to the
