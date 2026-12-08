@@ -129,8 +129,31 @@ export interface KeywordResearchBucket {
   skillPairs: KeywordResearchSkillPair[];
 }
 
+/** This category's OWN subcategories ranked against each other (Part:
+ *  explicit user report, 2026-12-08 — "i couldn't see any sub category to
+ *  boost for web development, ecommerce or ai automation"). Independent of
+ *  the market-wide opportunity lists, which exclude structurally
+ *  competitive categories wholesale; "which subcategory should I boost for
+ *  web development" is a within-category question. */
+export interface KeywordResearchSubcategoryPick {
+  subcategorySlug: string;
+  subcategoryLabel: string;
+  jobCount: number;
+  avgJobsPostedPerDay: number;
+  avgApplicants: number | null;
+  avgFixedBudget: number | null;
+  avgHourlyRate: number | null;
+  /** postings/day per bid — higher means more work per unit of competition. */
+  opportunityScore: number;
+  isLowestCompetition: boolean;
+  reason: string;
+  boostingKeywords: BoostingKeyword[];
+}
+
 export interface KeywordResearchCategory extends KeywordResearchBucket {
   subcategories: KeywordResearchBucket[];
+  /** Optional: snapshots generated before 2026-12-08 won't have this. */
+  subcategoryPicks?: KeywordResearchSubcategoryPick[];
 }
 
 /** Cross-category/subcategory "where should I point my profile" shortlist

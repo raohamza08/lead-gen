@@ -79,6 +79,85 @@ const HISTORY_RETENTION_COUNT = 90;
  *  a box that's already had one real OOM in this module. */
 const HISTORY_INSIGHT_MAX_SNAPSHOTS = 12;
 
+/** Floor for a subcategory to be worth ranking WITHIN its own category
+ *  (Part: per-category subcategory picks, 2026-12-08). Deliberately much
+ *  lower than MIN_OPPORTUNITY_JOB_COUNT's market-wide bar -- a real
+ *  subcategory inside a niche can be genuinely small and still be the
+ *  right place to point a profile. */
+const MIN_SUBCATEGORY_PICK_JOB_COUNT = 3;
+const MAX_SUBCATEGORY_PICKS = 6;
+
+/**
+ * Ranks a category's OWN subcategories against each other (Part: explicit
+ * user report, 2026-12-08 -- "i couldn't see any sub category to boost for
+ * web development, ecommerce or ai automation").
+ *
+ * Root cause this fixes: the market-wide `topSubcategoryOpportunities`
+ * list only keeps buckets at-or-below the MARKET median competition, so a
+ * structurally competitive category is excluded wholesale -- confirmed
+ * live: Web/Mobile/Software Dev averages ~43 bids/job while the buckets
+ * that did make the global list sit at 3.6-11.4, so none of its 12 real
+ * subcategories could ever appear no matter how good they were
+ * *relative to each other*. "Which subcategory should I boost for web
+ * development" is a within-category question and has to be answered
+ * within that category.
+ *
+ * Ranked by demand-per-unit-of-competition (postings/day ÷ avg bids/job)
+ * -- a plain, explainable ratio, not an opaque score. The single
+ * lowest-competition subcategory is additionally flagged, because the
+ * ratio alone tends to favour the highest-volume option and the
+ * least-contested one is a genuinely different play worth seeing.
+ */
+function rankSubcategoriesWithinCategory<
+  T extends {
+    subcategorySlug: string | null;
+    subcategoryLabel: string | null;
+    jobCount: number;
+    avgJobsPostedPerDay: number;
+    avgApplicants: number | null;
+    avgFixedBudget: number | null;
+    avgHourlyRate: number | null;
+    boostingKeywords: BoostingKeyword[];
+  },
+>(subs: T[]) {
+  const eligible = subs.filter((s) => s.jobCount >= MIN_SUBCATEGORY_PICK_JOB_COUNT && s.subcategorySlug);
+  if (eligible.length === 0) return [];
+
+  const withComp = eligible.filter((s) => s.avgApplicants != null && (s.avgApplicants as number) > 0);
+  const lowestCompSlug =
+    withComp.length > 0
+      ? withComp.reduce((min, s) => ((s.avgApplicants as number) < (min.avgApplicants as number) ? s : min)).subcategorySlug
+      : null;
+
+  return eligible
+    .map((s) => {
+      const comp = s.avgApplicants != null && s.avgApplicants > 0 ? s.avgApplicants : null;
+      const ratio = comp != null ? s.avgJobsPostedPerDay / comp : s.avgJobsPostedPerDay;
+      const parts = [`~${s.avgJobsPostedPerDay}/day`];
+      if (comp != null) parts.push(`~${comp} avg bids/job`);
+      if (s.avgHourlyRate != null) parts.push(`~$${s.avgHourlyRate}/hr`);
+      else if (s.avgFixedBudget != null) parts.push(`~$${s.avgFixedBudget} fixed`);
+      return {
+        subcategorySlug: s.subcategorySlug as string,
+        subcategoryLabel: s.subcategoryLabel ?? (s.subcategorySlug as string),
+        jobCount: s.jobCount,
+        avgJobsPostedPerDay: s.avgJobsPostedPerDay,
+        avgApplicants: s.avgApplicants,
+        avgFixedBudget: s.avgFixedBudget,
+        avgHourlyRate: s.avgHourlyRate,
+        /** postings/day per bid — higher means more work per unit of
+         *  competition. Exposed so the UI can show the real figure rather
+         *  than just an ordering. */
+        opportunityScore: Math.round(ratio * 100) / 100,
+        isLowestCompetition: s.subcategorySlug === lowestCompSlug,
+        reason: parts.join(" · "),
+        boostingKeywords: s.boostingKeywords.slice(0, 5),
+      };
+    })
+    .sort((a, b) => b.opportunityScore - a.opportunityScore)
+    .slice(0, MAX_SUBCATEGORY_PICKS);
+}
+
 /** Shape of a stored snapshot's `data` blob, as read back for the
  *  conclusion engine. EVERY field is optional on purpose (Part: stale
  *  snapshot shape crash, 2026-12-08): history rows are permanent, so a row
@@ -518,10 +597,21 @@ export class MarketJobsKeywordSnapshotService {
     }
 
     const categories = [...catAgg.entries()]
-      .map(([categorySlug, agg]) => ({
-        ...buildResult(categorySlug, categorySlug, null, agg, prevCat.get(categorySlug)),
-        subcategories: (subResultsByCategory.get(categorySlug) ?? []).sort((a, b) => b.jobCount - a.jobCount),
-      }))
+      .map(([categorySlug, agg]) => {
+        const subs = (subResultsByCategory.get(categorySlug) ?? []).sort((a, b) => b.jobCount - a.jobCount);
+        return {
+          ...buildResult(categorySlug, categorySlug, null, agg, prevCat.get(categorySlug)),
+          subcategories: subs,
+          // Always populated when this category has any subcategory with
+          // real data -- independent of the market-wide competition median
+          // that gates topSubcategoryOpportunities below (Part: explicit
+          // user report, 2026-12-08 -- see
+          // rankSubcategoriesWithinCategory's own docblock for why that
+          // global filter made competitive categories like Web/Mobile/
+          // Software Dev show no subcategory picks at all).
+          subcategoryPicks: rankSubcategoriesWithinCategory(subs),
+        };
+      })
       .sort((a, b) => b.jobCount - a.jobCount);
 
     // Cross-category/subcategory "where should I actually point my

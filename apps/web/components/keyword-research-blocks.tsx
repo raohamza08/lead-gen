@@ -8,6 +8,7 @@ import {
   KeywordResearchBucket,
   KeywordResearchCategory,
   KeywordResearchOpportunity,
+  KeywordResearchSubcategoryPick,
   BoostingKeyword,
   KeywordResearchRangeKey,
 } from "../lib/api-client";
@@ -219,7 +220,10 @@ export function BoostingKeywordList({ items }: { items: BoostingKeyword[] | unde
 export function OpportunityList({ title, items }: { title: string; items: KeywordResearchOpportunity[] | undefined | null }) {
   const safeItems = items ?? [];
   return (
-    <SectionCard title={title} subtitle="Busy right now AND at-or-below-median competition — both conditions, not just volume.">
+    <SectionCard
+      title={title}
+      subtitle="Market-wide picks: busy right now AND at-or-below the market's median competition. Structurally competitive fields (e.g. web/software dev, which averages far more bids per job than the market) won't appear here by design — for those, use each category card's own “Best sub-categories to boost” below."
+    >
       {safeItems.length === 0 ? (
         <p className="text-xs text-ink/45">
           Not enough data yet to rank this — needs at least a handful of categories/sub-categories with both real posting
@@ -310,6 +314,53 @@ export function BucketDetail({ bucket }: { bucket: KeywordResearchBucket }) {
   );
 }
 
+/** This category's own subcategories, ranked against each other (Part:
+ *  explicit user report, 2026-12-08 -- "i couldn't see any sub category to
+ *  boost for web development, ecommerce or ai automation"). Shown WITHOUT
+ *  needing to expand the card, because this is the primary thing someone
+ *  opens this page to decide. Deliberately separate from the market-wide
+ *  "Best sub-categories to target" lists, which exclude structurally
+ *  competitive categories wholesale -- see
+ *  rankSubcategoriesWithinCategory's docblock on the backend. */
+export function SubcategoryPickList({ picks }: { picks: KeywordResearchSubcategoryPick[] | undefined | null }) {
+  const safePicks = picks ?? [];
+  if (safePicks.length === 0) {
+    return (
+      <p className="text-xs text-ink/40">
+        No sub-category has enough synced postings to rank yet in this window.
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {safePicks.map((p, i) => (
+        <div key={p.subcategorySlug} className="min-w-0 rounded-md border border-[var(--line)] px-3 py-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-[10px] font-medium text-ink/35">#{i + 1}</span>
+              <span className="min-w-0 truncate text-sm font-medium text-ink">{p.subcategoryLabel}</span>
+              {p.isLowestCompetition && (
+                <span
+                  className="shrink-0 rounded-full bg-good/12 px-2 py-0.5 text-[10px] font-medium text-good"
+                  title="Fewest average bids per job of any sub-category in this category"
+                >
+                  least competition
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 text-xs text-ink/55">{p.reason}</span>
+          </div>
+          {p.boostingKeywords.length > 0 && (
+            <div className="mt-1.5">
+              <BoostingKeywordList items={p.boostingKeywords} />
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** One subcategory, nested inside its parent category card -- same
  *  summary-always-visible / detail-on-expand shape as the category card
  *  one level up, just smaller. */
@@ -359,6 +410,13 @@ export function CategoryCard({ category }: { category: KeywordResearchCategory }
           <div className="mt-3">
             <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Boosting keywords</div>
             <BoostingKeywordList items={category.boostingKeywords} />
+          </div>
+
+          <div className="mt-4">
+            <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">
+              Best sub-categories to boost in this category
+            </div>
+            <SubcategoryPickList picks={category.subcategoryPicks} />
           </div>
 
           {expanded && (
