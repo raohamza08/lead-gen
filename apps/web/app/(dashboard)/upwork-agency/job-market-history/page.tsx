@@ -90,7 +90,7 @@ function JobMarketHistoryContent() {
               <OpportunityList title="Best sub-categories to target" items={entry.topSubcategoryOpportunities} />
             </div>
             <div className="flex flex-col gap-5">
-              {entry.categories.map((category) => (
+              {(entry.categories ?? []).map((category) => (
                 <CategoryCard key={category.key} category={category} />
               ))}
             </div>

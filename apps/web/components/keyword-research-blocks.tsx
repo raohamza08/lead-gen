@@ -40,10 +40,11 @@ export function TrendBadge({ trend }: { trend: "new" | "up" | "down" | "flat" })
 
 /** One keyword/phrase row -- the real point of "exact keywords" is seeing a
  *  genuine sample title, not just an extracted fragment. */
-export function TermList({ title, items, limit = 8 }: { title: string; items: KeywordResearchTerm[]; limit?: number }) {
+export function TermList({ title, items, limit = 8 }: { title: string; items: KeywordResearchTerm[] | undefined | null; limit?: number }) {
   const [expanded, setExpanded] = useState(false);
-  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
-  const visible = expanded ? items : items.slice(0, limit);
+  const safeItems = items ?? [];
+  if (safeItems.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? safeItems : safeItems.slice(0, limit);
   return (
     <div className="min-w-0">
       <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
@@ -68,19 +69,20 @@ export function TermList({ title, items, limit = 8 }: { title: string; items: Ke
           </li>
         ))}
       </ul>
-      {items.length > limit && (
+      {safeItems.length > limit && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
-          {expanded ? "Show less" : `Show all ${items.length}`}
+          {expanded ? "Show less" : `Show all ${safeItems.length}`}
         </button>
       )}
     </div>
   );
 }
 
-export function TrigramList({ title, items, limit = 6 }: { title: string; items: KeywordResearchTrigram[]; limit?: number }) {
+export function TrigramList({ title, items, limit = 6 }: { title: string; items: KeywordResearchTrigram[] | undefined | null; limit?: number }) {
   const [expanded, setExpanded] = useState(false);
-  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
-  const visible = expanded ? items : items.slice(0, limit);
+  const safeItems = items ?? [];
+  if (safeItems.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? safeItems : safeItems.slice(0, limit);
   return (
     <div className="min-w-0">
       <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
@@ -99,19 +101,20 @@ export function TrigramList({ title, items, limit = 6 }: { title: string; items:
           </li>
         ))}
       </ul>
-      {items.length > limit && (
+      {safeItems.length > limit && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
-          {expanded ? "Show less" : `Show all ${items.length}`}
+          {expanded ? "Show less" : `Show all ${safeItems.length}`}
         </button>
       )}
     </div>
   );
 }
 
-export function SkillList({ title, items, limit = 8 }: { title: string; items: KeywordResearchSkill[]; limit?: number }) {
+export function SkillList({ title, items, limit = 8 }: { title: string; items: KeywordResearchSkill[] | undefined | null; limit?: number }) {
   const [expanded, setExpanded] = useState(false);
-  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
-  const visible = expanded ? items : items.slice(0, limit);
+  const safeItems = items ?? [];
+  if (safeItems.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? safeItems : safeItems.slice(0, limit);
   return (
     <div className="min-w-0">
       <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
@@ -138,9 +141,9 @@ export function SkillList({ title, items, limit = 8 }: { title: string; items: K
           </li>
         ))}
       </ul>
-      {items.length > limit && (
+      {safeItems.length > limit && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
-          {expanded ? "Show less" : `Show all ${items.length}`}
+          {expanded ? "Show less" : `Show all ${safeItems.length}`}
         </button>
       )}
     </div>
@@ -150,10 +153,11 @@ export function SkillList({ title, items, limit = 8 }: { title: string; items: K
 /** Description keywords/phrases get the plain, lighter-weight treatment
  *  (no trend/sample-title enrichment) since they're a supplementary
  *  signal on top of the title-based lists above. */
-export function PlainCountList({ title, items, limit = 8 }: { title: string; items: { label: string; count: number }[]; limit?: number }) {
+export function PlainCountList({ title, items, limit = 8 }: { title: string; items: { label: string; count: number }[] | undefined | null; limit?: number }) {
   const [expanded, setExpanded] = useState(false);
-  if (items.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
-  const visible = expanded ? items : items.slice(0, limit);
+  const safeItems = items ?? [];
+  if (safeItems.length === 0) return <div className="min-w-0 text-xs text-ink/40">No data yet.</div>;
+  const visible = expanded ? safeItems : safeItems.slice(0, limit);
   return (
     <div className="min-w-0">
       <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">{title}</div>
@@ -165,9 +169,9 @@ export function PlainCountList({ title, items, limit = 8 }: { title: string; ite
           </li>
         ))}
       </ul>
-      {items.length > limit && (
+      {safeItems.length > limit && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[11px] text-accent hover:underline">
-          {expanded ? "Show less" : `Show all ${items.length}`}
+          {expanded ? "Show less" : `Show all ${safeItems.length}`}
         </button>
       )}
     </div>
@@ -177,12 +181,18 @@ export function PlainCountList({ title, items, limit = 8 }: { title: string; ite
 /** "What boosting keywords are working properly" -- the headline answer
  *  for each category/subcategory, shown even when the card itself is
  *  collapsed, since this is the one thing meant to drive "which category
- *  and subcategory should I select." */
-export function BoostingKeywordList({ items }: { items: BoostingKeyword[] }) {
-  if (items.length === 0) return <p className="text-xs text-ink/40">Not enough data yet to call out specific keywords.</p>;
+ *  and subcategory should I select." `items` is deliberately typed to
+ *  also accept undefined/null (Part: explicit crash report, 2026-12-08)
+ *  -- a cached/historical snapshot generated by an earlier version of
+ *  this code (before this field existed) won't have it at all, and the
+ *  whole point of the History module is that OLD snapshots stick around
+ *  forever, so this can't assume every snapshot matches today's shape. */
+export function BoostingKeywordList({ items }: { items: BoostingKeyword[] | undefined | null }) {
+  const safeItems = items ?? [];
+  if (safeItems.length === 0) return <p className="text-xs text-ink/40">Not enough data yet to call out specific keywords.</p>;
   return (
     <div className="flex flex-wrap gap-1.5">
-      {items.map((k, i) => (
+      {safeItems.map((k, i) => (
         <span
           key={i}
           title={k.reason}
@@ -206,10 +216,11 @@ export function BoostingKeywordList({ items }: { items: BoostingKeyword[] }) {
  *  meant digging into that subcategory's own collapsed card below to find
  *  what to type. Never silently renders nothing -- an empty list shows a
  *  real reason instead of this whole section just vanishing. */
-export function OpportunityList({ title, items }: { title: string; items: KeywordResearchOpportunity[] }) {
+export function OpportunityList({ title, items }: { title: string; items: KeywordResearchOpportunity[] | undefined | null }) {
+  const safeItems = items ?? [];
   return (
     <SectionCard title={title} subtitle="Busy right now AND at-or-below-median competition — both conditions, not just volume.">
-      {items.length === 0 ? (
+      {safeItems.length === 0 ? (
         <p className="text-xs text-ink/45">
           Not enough data yet to rank this — needs at least a handful of categories/sub-categories with both real posting
           volume and known competition (avg bids/job) in the selected window. Try a wider range (e.g. All Time) or check
@@ -217,7 +228,7 @@ export function OpportunityList({ title, items }: { title: string; items: Keywor
         </p>
       ) : (
         <div className="flex flex-col gap-3">
-          {items.map((o, i) => (
+          {safeItems.map((o, i) => (
             <div key={i} className="min-w-0 rounded-md border border-[var(--line)] px-3 py-2.5">
               <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-medium text-ink">
@@ -248,7 +259,7 @@ export function BucketStatsStrip({ bucket }: { bucket: KeywordResearchBucket }) 
           {bucket.jobCountChangePct > 0 ? "▲" : bucket.jobCountChangePct < 0 ? "▼" : "–"} {Math.abs(bucket.jobCountChangePct)}% vs prior
         </span>
       )}
-      <span>~{bucket.avgJobsPostedPerDay}/day posted</span>
+      {bucket.avgJobsPostedPerDay != null && <span>~{bucket.avgJobsPostedPerDay}/day posted</span>}
       {bucket.avgApplicants != null && <span>~{bucket.avgApplicants} avg bids/job</span>}
       {bucket.avgFixedBudget != null && <span>~${bucket.avgFixedBudget} avg fixed</span>}
       {bucket.avgHourlyRate != null && <span>~${bucket.avgHourlyRate}/hr avg</span>}
@@ -278,11 +289,11 @@ export function BucketDetail({ bucket }: { bucket: KeywordResearchBucket }) {
         <PlainCountList title="Description phrases (2-word)" items={bucket.descriptionPhrases} />
         <div className="min-w-0">
           <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wide text-ink/50">Skills often requested together</div>
-          {bucket.skillPairs.length === 0 ? (
+          {(bucket.skillPairs ?? []).length === 0 ? (
             <p className="text-xs text-ink/40">Not enough data yet.</p>
           ) : (
             <div className="flex flex-wrap gap-1.5">
-              {bucket.skillPairs.slice(0, 12).map((p, i) => (
+              {(bucket.skillPairs ?? []).slice(0, 12).map((p, i) => (
                 <span key={i} className="max-w-full truncate rounded-full bg-ink/8 px-2 py-0.5 text-[10px] text-ink/60">
                   {p.a} + {p.b} <span className="text-ink/40">({p.count})</span>
                 </span>
@@ -354,13 +365,13 @@ export function CategoryCard({ category }: { category: KeywordResearchCategory }
             <div className="mt-5 border-t border-[var(--line)] pt-5">
               <BucketDetail bucket={category} />
 
-              {category.subcategories.length > 0 && (
+              {(category.subcategories ?? []).length > 0 && (
                 <div className="mt-5">
                   <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-ink/55">
-                    Sub-categories ({category.subcategories.length})
+                    Sub-categories ({(category.subcategories ?? []).length})
                   </h4>
                   <div className="flex flex-col gap-3">
-                    {category.subcategories.map((sub) => (
+                    {(category.subcategories ?? []).map((sub) => (
                       <SubcategoryCard key={sub.key} bucket={sub} />
                     ))}
                   </div>
