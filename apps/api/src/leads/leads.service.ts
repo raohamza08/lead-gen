@@ -601,16 +601,22 @@ export class LeadsService {
       this.sync.onStageChanged(id, PipelineStage.READY_FOR_OUTREACH).catch((err) =>
         this.logger.warn(`ClickUp sync failed for lead ${id}: ${(err as Error).message}`),
       );
-      // Company research is spent here, on promotion, rather than at
-      // creation (Part: token reduction, 2026-08-29) -- createManual/
-      // importLeads' own enrichment dispatch no longer includes
-      // company_intelligence, so an un-promoted Lead Room lead that never
-      // makes it here never costs this call either.
-      this.agentDispatch.add({ kind: "company_intelligence", leadId: id, orgId }).catch((err) =>
-        this.logger.warn(`Company intelligence dispatch failed for lead ${id}: ${(err as Error).message}`),
-      );
-      this.startOutreachNow(orgId, id).catch((err) =>
-        this.logger.warn(`Outreach entry failed for lead ${id}: ${(err as Error).message}`),
+      // NO Claude work is dispatched here any more (Part: budget-paced
+      // outreach entry, 2026-12-09, explicit user request). Company
+      // research, the LinkedIn draft and Email 1 all moved into
+      // SequencerService.runOutreachEntryWork, which DraftSchedulerWorker
+      // calls on this lead's own turn, paced by the org's
+      // claudeAgentCallsPerHour budget. Promoting 100 leads therefore
+      // queues 100 leads and works the configured number per hour, instead
+      // of firing 100 batches of agent calls at once (confirmed live
+      // before this change: 32 promoted leads produced 32 agent runs
+      // inside 0.2 seconds against a budget of 5/hour, all DEGRADED).
+      //
+      // Verification stays here and stays immediate: it's the gate the
+      // scheduler reads to decide a lead is due, and it costs no Claude
+      // call (DEMO MODE syntactic check -- see ensureEmailVerified).
+      this.ensureEmailVerified(orgId, id).catch((err) =>
+        this.logger.warn(`Email verification failed for lead ${id}: ${(err as Error).message}`),
       );
     }
 
@@ -618,36 +624,31 @@ export class LeadsService {
   }
 
   /**
-   * Starts real work on a just-promoted lead immediately (Part: 2026-12-09,
-   * explicit user request -- "instantly the work should be started on it").
+   * Makes sure a just-promoted lead's email is verified, so
+   * DraftSchedulerWorker can see it as due for outreach (Part:
+   * budget-paced outreach entry, 2026-12-09, explicit user request).
    *
-   * Previously a promoted lead just sat in Ready doing nothing, because
-   * `SequencerService.maybeEnterOutreach` returns early on an unverified
-   * email and the only thing that set `verifiedEmail` was a human clicking
-   * the Ready column's "Verify emails" button. An already-verified lead now
-   * enters outreach straight away; an unverified one gets verified here
-   * first, and `verifyEmail` itself calls maybeEnterOutreach plus the
-   * preparation pipeline when the address checks out -- so neither case
-   * needs a manual click.
+   * This is deliberately the ONLY thing promotion still does eagerly. It
+   * dispatches no Claude work: verification runs in DEMO MODE here (a
+   * syntactic check -- no NEVERBOUNCE_API_KEY in this deployment), so it's
+   * free and instant, and it's the exact flag the scheduler's due-query
+   * reads. The actual AI work (company research, LinkedIn draft, Email 1)
+   * is left to that lead's scheduled turn so the org's
+   * claudeAgentCallsPerHour budget governs it.
    *
-   * Cost note: email verification currently runs in DEMO MODE (a syntactic
-   * check -- no NEVERBOUNCE_API_KEY in this deployment), so this is free.
-   * If a real NeverBounce key is ever added, this path turns every
-   * promotion into real paid verification calls -- revisit then rather than
+   * Cost note: if a real NeverBounce key is ever added, this turns every
+   * promotion into paid verification calls -- revisit then rather than
    * discovering it on a bill.
    */
-  private async startOutreachNow(orgId: string, leadId: string): Promise<void> {
+  private async ensureEmailVerified(orgId: string, leadId: string): Promise<void> {
     const lead = await this.prisma.lead.findUnique({
       where: { id: leadId },
       select: { email: true, verifiedEmail: true },
     });
     if (!lead) return;
-    if (lead.verifiedEmail) {
-      await this.sequencer.maybeEnterOutreach(leadId);
-      return;
-    }
-    // No address to verify -- stays parked in Ready, same as before, rather
-    // than pretending work started.
+    if (lead.verifiedEmail) return;
+    // No address to verify -- stays parked in Ready rather than pretending
+    // it's ready to work.
     if (!lead.email) return;
     await this.verifyEmail(orgId, leadId);
   }

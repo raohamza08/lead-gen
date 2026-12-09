@@ -95,8 +95,28 @@ export class SequencerService implements OnModuleInit, OnModuleDestroy {
    */
   async onStageEntered(leadId: string, stage: PipelineStage): Promise<void> {
     if (stage === PipelineStage.READY_FOR_OUTREACH) {
-      await this.setUpLinkedin(leadId);
-      return this.dispatchEmailDraft(leadId, 1);
+      // Email 1 is NO LONGER dispatched here (Part: budget-paced outreach
+      // entry, 2026-12-09, explicit user request -- "when i move leads to
+      // the ready state, the claude works then start on them, and the
+      // number of leads for claude i set, should be worked on this time
+      // only... i moved 100 leads and the claude limit is set to 5 then
+      // only the top 5 will be worked on in the first hour, the next 5 in
+      // the next and so on").
+      //
+      // Landing on READY_FOR_OUTREACH with a verified email IS the "due"
+      // signal now, exactly like landing on a WAITING_EMAIL_N stage
+      // already was -- DraftSchedulerWorker finds due leads oldest-first
+      // and runs runOutreachEntryWork below, paced by the org's
+      // claudeAgentCallsPerHour budget.
+      //
+      // Why this changed: the old comment here argued Email 1 was safe to
+      // fire immediately because "new leads trickle in one at a time as
+      // discovery finds them, not in a same-instant batch." Bulk campaign
+      // assignment (Part: 2026-12-09) broke that premise -- confirmed live:
+      // promoting 32 leads dispatched 32 agent runs inside 0.2 seconds
+      // against a budget of 5/hour, and all 32 came back DEGRADED. There
+      // is no longer any path where Email 1 escapes the budget.
+      return;
     }
 
     const waitInto = WAIT_AFTER[stage];
@@ -182,6 +202,37 @@ export class SequencerService implements OnModuleInit, OnModuleDestroy {
    *  opening a parallel LinkedIn track nobody running that campaign asked
    *  for. A lead with no campaignId (created before Campaigns existed, or
    *  via some other path) keeps the old behaviour unchanged. */
+  /**
+   * Every Claude-costing thing a lead needs on entering outreach, run on
+   * that lead's own scheduled turn (Part: budget-paced outreach entry,
+   * 2026-12-09, explicit user request). Called only by
+   * DraftSchedulerWorker, which decides WHEN based on the org's
+   * claudeAgentCallsPerHour budget — one lead per budget unit, oldest
+   * waiting first.
+   *
+   * Grouped into one method on purpose: company research, the LinkedIn
+   * draft and Email 1 all used to fire from three different places the
+   * instant a lead was promoted, which is exactly what made a 100-lead
+   * promotion a 100-lead stampede. Keeping them together means "this
+   * lead's turn" is a single, countable unit of AI spend.
+   *
+   * Every step is individually idempotent (dispatchEmailDraft guards on an
+   * existing message for the step; setUpLinkedin guards on an existing
+   * LinkedinActivity; company_intelligence is safe to re-run), so a retry
+   * or an overlapping tick can't double-charge a lead.
+   */
+  async runOutreachEntryWork(leadId: string): Promise<void> {
+    const lead = await this.prisma.lead.findUnique({ where: { id: leadId }, select: { orgId: true } });
+    if (!lead) return;
+
+    // Company research, moved here from LeadsService.promoteLeadIds (Part:
+    // 2026-12-09) so it's paced with the rest of this lead's work instead
+    // of firing for every lead in a promoted batch at once.
+    await this.agentDispatch.add({ kind: "company_intelligence", leadId, orgId: lead.orgId });
+    await this.setUpLinkedin(leadId);
+    await this.dispatchEmailDraft(leadId, 1);
+  }
+
   private async setUpLinkedin(leadId: string) {
     const lead = await this.prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
     if (lead.campaignId) return;

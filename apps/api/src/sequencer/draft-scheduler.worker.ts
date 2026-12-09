@@ -80,7 +80,37 @@ export class DraftSchedulerWorker implements OnModuleInit, OnModuleDestroy {
 
   private async tick() {
     const due = await this.prisma.pipelineState.findMany({
-      where: { stage: { in: WAITING_STAGES } },
+      where: {
+        OR: [
+          // Follow-ups 2-5: landing on a WAITING_EMAIL_N stage is the due
+          // signal (Part: Claude-budget-aware drip scheduler, 2026-11-05).
+          { stage: { in: WAITING_STAGES } },
+          // Outreach entry (Email 1 + company research + LinkedIn draft),
+          // now paced by the same budget (Part: budget-paced outreach
+          // entry, 2026-12-09, explicit user request — "i moved 100 leads
+          // and the claude limit is set to 5 then only the top 5 will be
+          // worked on in the first hour, the next 5 in the next and so
+          // on"). Due means: sitting in Ready, email verified, and no
+          // step-1 draft yet — a lead whose draft already exists (or is
+          // mid-flight) must not be picked up again and charged twice.
+          {
+            stage: PipelineStage.READY_FOR_OUTREACH,
+            lead: {
+              verifiedEmail: true,
+              emailMessages: { none: { sequenceStep: 1, status: { not: "FAILED" } } },
+            },
+          },
+        ],
+      },
+      // Oldest-waiting first — "the top 5" has to be deterministic and
+      // fair, not whatever order Postgres happens to return (Part:
+      // 2026-12-09). Without this a lead could sit at the back of a large
+      // backlog indefinitely while newer ones kept jumping ahead. leadId
+      // breaks ties: a bulk promotion stamps every lead with a near
+      // identical enteredStageAt, so without a tiebreak the "first 5" of a
+      // 100-lead batch is unordered and the same leads could in principle
+      // keep losing the race every tick.
+      orderBy: [{ enteredStageAt: "asc" }, { leadId: "asc" }],
       include: { lead: { select: { orgId: true } } },
       take: MAX_DUE_PER_TICK,
     });
@@ -117,16 +147,31 @@ export class DraftSchedulerWorker implements OnModuleInit, OnModuleDestroy {
         // waste a Claude call on a lead that already left the funnel
         // between being marked due and this tick actually getting to it).
         const fresh = await this.prisma.pipelineState.findUnique({ where: { leadId: row.leadId } });
-        const step = fresh ? STEP_FOR_WAITING_STAGE[fresh.stage] : undefined;
-        if (!fresh || !step) continue; // replied/unsubscribed/moved on since being queried — correctly skipped, not a bug
+        if (!fresh) continue; // deleted since being queried — correctly skipped, not a bug
+
+        const isOutreachEntry = fresh.stage === PipelineStage.READY_FOR_OUTREACH;
+        const step = STEP_FOR_WAITING_STAGE[fresh.stage];
+        // replied/unsubscribed/moved on since being queried — correctly
+        // skipped, not a bug
+        if (!isOutreachEntry && !step) continue;
 
         try {
-          await this.sequencer.dispatchEmailDraft(row.leadId, step);
+          if (isOutreachEntry) {
+            // One lead's full outreach-entry work = one budget unit (Part:
+            // 2026-12-09) -- the setting reads as "calls per hour" but has
+            // always been counted per lead here, and the user's own framing
+            // is per lead ("only the top 5 will be worked on").
+            await this.sequencer.runOutreachEntryWork(row.leadId);
+          } else {
+            await this.sequencer.dispatchEmailDraft(row.leadId, step as number);
+          }
           const afterIncr = await connection.incr(key);
           if (afterIncr === 1) await connection.expire(key, 2 * 60 * 60);
           remaining--;
         } catch (err) {
-          this.logger.error(`could not dispatch draft for lead ${row.leadId} (step ${step}): ${(err as Error).message}`);
+          this.logger.error(
+            `could not dispatch ${isOutreachEntry ? "outreach entry" : `draft (step ${step})`} for lead ${row.leadId}: ${(err as Error).message}`,
+          );
         }
       }
     }
