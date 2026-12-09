@@ -165,12 +165,20 @@ export default function LeadsPage() {
   });
   const [assignCampaignId, setAssignCampaignId] = useState("");
   const assignCampaignMutation = useMutation({
-    mutationFn: () => api.bulkAssignLeadsCampaign([...selected], assignCampaignId || null) as Promise<{ assigned: number }>,
-    onSuccess: (res: { assigned: number }) => {
+    mutationFn: () =>
+      api.bulkAssignLeadsCampaign([...selected], assignCampaignId || null) as Promise<{ assigned: number; promoted?: number }>,
+    onSuccess: (res: { assigned: number; promoted?: number }) => {
       const campaignName = campaignsQuery.data?.find((c) => c.id === assignCampaignId)?.name;
+      // Spells out the promotion (Part: campaign assignment never promoted,
+      // 2026-12-09) -- assigning now also moves leads into the Pipeline's
+      // Ready column and starts outreach, which shouldn't happen silently.
+      const promotedNote =
+        res.promoted && res.promoted > 0
+          ? ` ${res.promoted} moved to Pipeline → Ready and outreach has started.`
+          : "";
       setNotice(
         assignCampaignId
-          ? `Added ${res.assigned} lead${res.assigned === 1 ? "" : "s"} to "${campaignName ?? "the campaign"}".`
+          ? `Added ${res.assigned} lead${res.assigned === 1 ? "" : "s"} to "${campaignName ?? "the campaign"}".${promotedNote}`
           : `Removed ${res.assigned} lead${res.assigned === 1 ? "" : "s"} from their campaign.`,
       );
       setSelected(new Set());

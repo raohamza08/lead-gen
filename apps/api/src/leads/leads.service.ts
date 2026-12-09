@@ -526,14 +526,130 @@ export class LeadsService {
       where: { orgId, id: { in: leadIds } },
       data: { campaignId },
     });
+
+    // Assigning to a campaign now also puts the lead into the Pipeline at
+    // READY_FOR_OUTREACH and starts work on it (Part: campaign assignment
+    // never promoted, 2026-12-09, explicit user report -- "whenever i add
+    // leads to the pipeline the leads just vanished from everywhere...
+    // when i move the leads to a campaign, it should be shown to me in the
+    // ready state and instantly the work should be started on it").
+    //
+    // Root cause this fixes: this method used to set `campaignId` and
+    // nothing else. A lead with no PipelineState row is filtered out of
+    // the Pipeline board entirely (`leads.filter(l => l.pipelineState)` in
+    // pipeline-board.tsx), so campaign-assigned leads were invisible there
+    // while also having left Lead Room's unpromoted-only view -- confirmed
+    // live: 32 leads held a campaignId with no PipelineState, and
+    // READY_FOR_OUTREACH had zero rows despite 165 campaign leads.
+    //
+    // Unassigning (campaignId null) deliberately promotes nothing --
+    // pulling a lead out of a campaign isn't a request to start work.
+    // Only leads with no PipelineState are promoted, so re-assigning an
+    // in-flight lead to a different campaign never resets its stage or
+    // duplicates its stage history.
+    let promoted = 0;
+    if (campaignId) {
+      const unpromoted = await this.prisma.lead.findMany({
+        where: { orgId, id: { in: leadIds }, pipelineState: null },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      });
+      promoted = await this.promoteLeadIds(
+        orgId,
+        unpromoted.map((l) => l.id),
+      );
+    }
+
     this.auditLog.write({
       orgId,
       actorId,
       action: "LEADS_BULK_ASSIGNED_CAMPAIGN",
       entityType: "lead",
-      metadata: { count: result.count, leadIds, campaignId },
+      metadata: { count: result.count, leadIds, campaignId, promoted },
     });
-    return { assigned: result.count };
+    return { assigned: result.count, promoted };
+  }
+
+  /**
+   * Shared core for every "put these leads into the Pipeline" path (Lead
+   * Room's Move to Pipeline, the lead detail page's single-lead Promote,
+   * and campaign assignment above) -- Part: campaign assignment never
+   * promoted, 2026-12-09. Callers must pass only leads that have no
+   * PipelineState yet; both current callers filter on `pipelineState: null`
+   * before calling, which is what keeps the stage-history rows honest.
+   */
+  private async promoteLeadIds(orgId: string, leadIds: string[]): Promise<number> {
+    if (leadIds.length === 0) return 0;
+
+    await this.prisma.pipelineState.createMany({
+      data: leadIds.map((leadId) => ({ leadId, stage: PipelineStage.READY_FOR_OUTREACH })),
+      // Defensive: a concurrent promote of the same lead (two tabs, or an
+      // assign racing the Move-to-Pipeline button) would otherwise throw
+      // on the unique leadId and abort the whole batch.
+      skipDuplicates: true,
+    });
+    // Null fromStage/changedByUserId -- bulk pipeline entry, not a one-lead
+    // human decision (Part: Dashboard Center, 2026-09-30).
+    await this.prisma.leadStageHistory.createMany({
+      data: leadIds.map((leadId) => ({ orgId, leadId, fromStage: null, toStage: PipelineStage.READY_FOR_OUTREACH })),
+    });
+
+    for (const id of leadIds) {
+      // Live Pipeline board update (ClickUp sync's own choke point for the
+      // realtime emit) -- this is what makes the lead actually appear in
+      // the Ready column without a manual refresh.
+      this.sync.onStageChanged(id, PipelineStage.READY_FOR_OUTREACH).catch((err) =>
+        this.logger.warn(`ClickUp sync failed for lead ${id}: ${(err as Error).message}`),
+      );
+      // Company research is spent here, on promotion, rather than at
+      // creation (Part: token reduction, 2026-08-29) -- createManual/
+      // importLeads' own enrichment dispatch no longer includes
+      // company_intelligence, so an un-promoted Lead Room lead that never
+      // makes it here never costs this call either.
+      this.agentDispatch.add({ kind: "company_intelligence", leadId: id, orgId }).catch((err) =>
+        this.logger.warn(`Company intelligence dispatch failed for lead ${id}: ${(err as Error).message}`),
+      );
+      this.startOutreachNow(orgId, id).catch((err) =>
+        this.logger.warn(`Outreach entry failed for lead ${id}: ${(err as Error).message}`),
+      );
+    }
+
+    return leadIds.length;
+  }
+
+  /**
+   * Starts real work on a just-promoted lead immediately (Part: 2026-12-09,
+   * explicit user request -- "instantly the work should be started on it").
+   *
+   * Previously a promoted lead just sat in Ready doing nothing, because
+   * `SequencerService.maybeEnterOutreach` returns early on an unverified
+   * email and the only thing that set `verifiedEmail` was a human clicking
+   * the Ready column's "Verify emails" button. An already-verified lead now
+   * enters outreach straight away; an unverified one gets verified here
+   * first, and `verifyEmail` itself calls maybeEnterOutreach plus the
+   * preparation pipeline when the address checks out -- so neither case
+   * needs a manual click.
+   *
+   * Cost note: email verification currently runs in DEMO MODE (a syntactic
+   * check -- no NEVERBOUNCE_API_KEY in this deployment), so this is free.
+   * If a real NeverBounce key is ever added, this path turns every
+   * promotion into real paid verification calls -- revisit then rather than
+   * discovering it on a bill.
+   */
+  private async startOutreachNow(orgId: string, leadId: string): Promise<void> {
+    const lead = await this.prisma.lead.findUnique({
+      where: { id: leadId },
+      select: { email: true, verifiedEmail: true },
+    });
+    if (!lead) return;
+    if (lead.verifiedEmail) {
+      await this.sequencer.maybeEnterOutreach(leadId);
+      return;
+    }
+    // No address to verify -- stays parked in Ready, same as before, rather
+    // than pretending work started.
+    if (!lead.email) return;
+    await this.verifyEmail(orgId, leadId);
   }
 
   /**
@@ -565,39 +681,16 @@ export class LeadsService {
     });
     if (candidates.length === 0) return { promoted: 0 };
 
-    await this.prisma.pipelineState.createMany({
-      data: candidates.map((l) => ({ leadId: l.id, stage: PipelineStage.READY_FOR_OUTREACH })),
-    });
-    // Null fromStage/changedByUserId -- this is bulk pipeline entry, not a
-    // one-lead human decision (Part: Dashboard Center, 2026-09-30).
-    await this.prisma.leadStageHistory.createMany({
-      data: candidates.map((l) => ({ orgId, leadId: l.id, fromStage: null, toStage: PipelineStage.READY_FOR_OUTREACH })),
-    });
+    // Shared with bulkAssignCampaign (Part: campaign assignment never
+    // promoted, 2026-12-09) -- both paths must promote identically,
+    // including starting work immediately, so a lead behaves the same
+    // however it got into the Pipeline.
+    const promoted = await this.promoteLeadIds(
+      orgId,
+      candidates.map((l) => l.id),
+    );
 
-    for (const { id } of candidates) {
-      // Live Pipeline board update (ClickUp sync's own choke point for the
-      // realtime emit), plus kicking off outreach immediately for any
-      // promoted lead whose email happens to already be verified — most
-      // Lead Room leads aren't yet, and stay parked in Ready until the
-      // "Verify emails" action runs.
-      this.sync.onStageChanged(id, PipelineStage.READY_FOR_OUTREACH).catch((err) =>
-        this.logger.warn(`ClickUp sync failed for lead ${id}: ${(err as Error).message}`),
-      );
-      this.sequencer.maybeEnterOutreach(id).catch((err) =>
-        this.logger.warn(`Outreach entry failed for lead ${id}: ${(err as Error).message}`),
-      );
-      // Company research is spent here, on promotion, rather than at
-      // creation (Part: token reduction, 2026-08-29) — createManual/
-      // importLeads' own enrichment dispatch no longer includes
-      // company_intelligence (see registry.py's "manual_lead_enrichment"),
-      // so every un-promoted Lead Room lead that never makes it here never
-      // costs this call either.
-      this.agentDispatch.add({ kind: "company_intelligence", leadId: id, orgId }).catch((err) =>
-        this.logger.warn(`Company intelligence dispatch failed for lead ${id}: ${(err as Error).message}`),
-      );
-    }
-
-    return { promoted: candidates.length };
+    return { promoted };
   }
 
   /** All leads for the org as CSV, for the "download all leads" export on /leads. */
