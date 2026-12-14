@@ -64,6 +64,22 @@ const MAX_SKILLS_FOR_PAIRING = 12;
  *  lowered from an earlier 400 specifically by this incident. */
 const DESCRIPTION_TOKEN_CAP = 150;
 
+/** Real incident #2, 2026-12-14: even with TEXT_MINING_SAMPLE_CAP in place,
+ *  ALL_TIME OOM'd again on this same 2GB box -- the marketplace sync job
+ *  keeps accumulating rows with no retention window, so the *unbounded*
+ *  `rows`/`prevRows` fetch below (no `take`, just a date filter that for
+ *  ALL_TIME is epoch-to-now) now pulls tens of thousands of full
+ *  title+description+skills rows into memory before any per-bucket cap
+ *  gets a chance to apply -- the per-bucket cap bounds how much of that
+ *  already-loaded set gets mined, not how much gets loaded. This crashed
+ *  in a genuine restart loop (systemd restart counter climbed past 1500)
+ *  because the daily cron's BullMQ job never completed, so every restart
+ *  picked the same stalled job back up and reproduced the same OOM.
+ *  Capping the query itself (newest-first, same ordering already relied on
+ *  by the per-bucket cap) bounds peak memory regardless of how large the
+ *  synced table grows. */
+const MAX_ROWS_PER_GENERATION = 40000;
+
 /** Part: keyword research history, 2026-12-08 -- bounds
  *  MarketJobsKeywordSnapshotHistory's growth per (org, rangeKey). At one
  *  generation/day this is ~3 months of real history; manual "Refresh now"
@@ -490,6 +506,7 @@ export class MarketJobsKeywordSnapshotService {
         // meaning the N most recently published postings in that bucket,
         // not an arbitrary mix.
         orderBy: { publishedDateTime: "desc" },
+        take: MAX_ROWS_PER_GENERATION,
         select: {
           title: true,
           description: true,
@@ -508,6 +525,8 @@ export class MarketJobsKeywordSnapshotService {
       // second full enrichment pass.
       this.prisma.upworkMarketJobPosting.findMany({
         where: { orgId, publishedDateTime: { gte: prevFrom, lt: prevTo } },
+        orderBy: { publishedDateTime: "desc" },
+        take: MAX_ROWS_PER_GENERATION,
         select: { title: true, skills: true, category: true, subcategory: true },
       }),
     ]);
