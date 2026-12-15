@@ -7,6 +7,18 @@ import { EmailProviderService } from "../email/email-provider.service";
 import { SendingQueue } from "./sending-queue.queue";
 import { nextDailyFireAfter, oneTimeFireDate } from "./schedule-time";
 
+/** Same class of OOM found in MarketJobsKeywordSnapshotService and
+ *  MarketJobsAnalyticsService (2026-12-14 restart-loop incident, 2GB box):
+ *  fire()'s eligible-message fetch had no `take`, so an org whose schedule
+ *  sits at zero capacity for a while (mailbox limits hit, sending disabled,
+ *  etc.) just keeps accumulating WAITING_FOR_SCHEDULE rows every prep-
+ *  pipeline run with nothing ever capping how many get loaded into memory
+ *  at once on the next fire. Capped at a backlog size far above any real
+ *  daily mailbox capacity, oldest-first (same ordering `fire` already
+ *  relies on), so a stuck schedule degrades to "processes its oldest 5k
+ *  messages per fire" instead of eventually OOMing. */
+const MAX_ELIGIBLE_PER_FIRE = 5000;
+
 /**
  * The single entry point a now-fully-prepared EmailMessage passes through
  * before it's ever handed to SendingWorker (Part: Preparation Pipeline /
@@ -96,6 +108,8 @@ export class SendingQueueService {
     const eligible = await this.prisma.emailMessage.findMany({
       where: { status: "WAITING_FOR_SCHEDULE", lead: { orgId } },
       orderBy: { scheduledAt: "asc" },
+      take: MAX_ELIGIBLE_PER_FIRE,
+      select: { id: true },
     });
     if (eligible.length === 0) return;
 

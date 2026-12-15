@@ -19,6 +19,14 @@ export interface MarketJobsAnalyticsQuery {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** Same OOM incident as MarketJobsKeywordSnapshotService (2026-12-14,
+ *  restart loop past 1500 on this 2GB box): getOverview's raw-row fetch had
+ *  no `take`, so a wide range (ALL_TIME, or LAST_QUARTER once the synced
+ *  table outgrows it) loads every matching row into memory with no bound.
+ *  Capped at the same 40k ceiling, newest-first, so this stays safe
+ *  regardless of how large the hourly sync grows the table. */
+const MAX_ROWS_FOR_OVERVIEW = 40000;
+
 function isoWeekKey(d: Date): string {
   // ISO week number -- Thursday of the week decides which ISO year it
   // belongs to, same algorithm every ISO-week implementation uses.
@@ -65,6 +73,8 @@ export class MarketJobsAnalyticsService {
 
     const rows = await this.prisma.upworkMarketJobPosting.findMany({
       where: { orgId, publishedDateTime: { gte: from, lte: to } },
+      orderBy: { publishedDateTime: "desc" },
+      take: MAX_ROWS_FOR_OVERVIEW,
       select: {
         category: true,
         subcategory: true,
