@@ -1,287 +1,169 @@
-# Deployment
+# Deployment & Local Development
 
-**STALE as of 2026-08-29 — neither option below is what's actually live.**
-Production now runs on a Hetzner Cloud VPS: systemd services (`outly-api`,
-`outly-web`, `outly-ai-workers`), deployed by `git pull` + build + restart,
-not Vercel/Cloudflare/Render. See the note at the top of `docs/RESUME.md`.
-This file is kept as-is for now (not rewritten) since Option A's local-dev
-instructions (`npm run dev:*`, Redis via Docker) are still how you run this
-app on your own machine — only the "how it's published to the internet"
-parts are wrong. VPS access details are deliberately not written into this
-public repo.
+## Production: Hetzner Cloud VPS
 
----
+Production runs on a Hetzner Cloud VPS under systemd — not Vercel, not
+Render, not Docker. Deploys by `git pull` + build + restart.
 
-Two options below. **Neither is what is currently live** (see banner above).
-Option A was the setup as of 2026-08-10; kept for local-dev reference.
+**Access:** `ssh -i ~/.ssh/hetzner_outly root@188.245.73.222` (connect as
+root, then `sudo -u outly` for repo-owned commands — a plain `outly@` login
+is denied). Host: `ubuntu-2gb-nbg1-1`, Nuremberg — **2GB RAM / 1 vCPU,
+resource-constrained, see the build trap below.** App root: `/opt/outly/app`
+(owned `outly:outly`, branch `main`). Public domains:
+`https://outly.euroshub.com` (web), `https://api.outly.euroshub.com` (API).
 
----
+**Services** (all `User=outly`, `Restart=always`):
+- `outly-api` — `WorkingDirectory=/opt/outly/app/apps/api`,
+  `ExecStart=/usr/bin/node dist/main.js`, reads `/opt/outly/app/.env`.
+- `outly-web` — `WorkingDirectory=/opt/outly/app/apps/web`,
+  `ExecStart=/usr/bin/npx next start -p 3001`.
+- `outly-ai-workers` — `WorkingDirectory=/opt/outly/app/apps/ai-workers`,
+  `ExecStart=.venv/bin/python3.12 -m uvicorn main:app --host 127.0.0.1 --port 8000`,
+  reads both `.env` and `/etc/outly/ai-workers.env`.
 
-# Option A — PC as the server, frontend on Vercel (current setup)
+Check with `systemctl is-active outly-api outly-web outly-ai-workers`; logs
+via `journalctl -u outly-api -n 50 --no-pager` (etc). A periodic crash loop
+with a suspiciously consistent time-to-crash is almost always deterministic
+app-level work (a cron/BullMQ tick), not flaky infra — check
+`journalctl -u <service> --since '5 min ago'` for `FATAL ERROR`/`ABRT` before
+assuming it's infra. `systemctl is-active` alone can lie: it reports
+`active` moments after a crash-restart (`RestartSec=5`), so also check
+`systemctl show <service> -p NRestarts` if something feels wrong.
 
-The frontend is on Vercel; the API, the Python workers and Redis all run on the
-workstation, published over HTTPS by a Cloudflare quick tunnel.
+### Deploy workflow (code changes to api/web)
 
-```
-Vercel (frontend, HTTPS + WebSocket client)
-   |  public HTTPS URL
-Cloudflare Tunnel  --->  workstation
-                           |-- API          :4000   <- also serves the WebSocket
-                           |                           gateway (socket.io) over
-                           |                           the same tunnel/origin
-                           |-- ai-workers   :8000   <- the `claude` CLI lives here
-                           +-- Redis        :6379   (Docker)
-                                 |
-                           Supabase (already cloud)
-```
+1. Commit + push locally first — the VPS deploys by `git pull`, not by
+   copying files.
+2. On the VPS: `systemctl stop outly-web outly-api` (ai-workers can usually
+   stay up unless Python changed).
+3. `cd /opt/outly/app && sudo -u outly git checkout -- package-lock.json && sudo -u outly git pull origin main`
+   — the checkout clears routine local `npm install` drift that otherwise
+   blocks the pull.
+4. `sudo -u outly npm install` (only if `package.json` changed).
+5. `sudo -u outly npm run build --workspace=packages/types` (dependency of
+   api/web).
+6. `cd apps/api && sudo -u outly npx dotenv -e ../../.env -- npx prisma migrate deploy && sudo -u outly npx prisma generate`
+   (only if the schema changed).
+7. Build api and web — **read both traps below before doing this.**
+8. `systemctl start outly-api`, wait ~3s, `systemctl start outly-web`.
+9. Verify: `curl http://127.0.0.1:4001/api/v1/health` locally on the box,
+   then the same path externally via both public domains.
 
-The WebSocket gateway (`apps/api/src/realtime/`, added 2026-07-30) needs no
-separate publishing step — it rides the same tunnel and CORS allowlist as the
-REST API (`apps/api/src/common/cors.ts`, shared between `main.ts`'s
-`enableCors` and the gateway's `@WebSocketGateway({ cors: ... })`). If REST
-calls work through the tunnel, sockets do too; there is nothing extra to
-configure here.
+### Build OOM trap
 
-**Why this beats a managed API host here.** A cloud API cannot reach the
-workstation, so `AI_WORKERS_URL` is dead from the cloud: the "Run now" button
-and the scheduled daily extraction both fail, because the lead-finder needs the
-locally logged-in `claude` CLI. Co-locating the API with the workers makes the
-entire pipeline work, dashboard-triggered runs included.
-
-**Cost:** nothing. No credit card, no port forwarding, and the tunnel dials
-outward so the home IP is never exposed.
-
-## Running it
-
-```powershell
-npm run dev:api          # :4000
-npm run dev:web          # :3000 (optional; Vercel serves the public copy)
-cd apps/ai-workers; .venv\Scripts\python.exe -m uvicorn main:app --port 8000
-docker start leadgen-redis
-
-.\scripts\serve-public.ps1
-```
-
-`scripts/serve-public.ps1` starts the tunnel, waits for its hostname, updates
-Vercel's `NEXT_PUBLIC_API_BASE_URL`, and redeploys. **Run it after every reboot
-or whenever the tunnel drops.**
-
-## The two things that break this, and why
-
-1. **A quick tunnel gets a new random hostname every start.**
-   `NEXT_PUBLIC_API_BASE_URL` is inlined into the client bundle at *build* time,
-   so updating the variable alone changes nothing — the shipped JavaScript still
-   calls the old hostname until the site is redeployed. The script always does
-   both. For a hostname that survives restarts, use a *named* tunnel (free
-   Cloudflare account plus a domain), which can also run as a Windows service
-   and start on boot.
-
-   **This is not theoretical** — in one session (2026-07-30/31) the quick
-   tunnel failed twice: once because Cloudflare's edge stopped recognising the
-   session outright (`"Unauthorized: Tunnel not found"` in
-   `cloudflared.err.log`), once because a fresh hostname just didn't resolve
-   on this workstation's local DNS for several minutes (confirmed healthy the
-   whole time via an external resolver). Both required the full
-   restart-tunnel → update `.env` → update Vercel env (production **and**
-   preview) → redeploy → restart API sequence above, by hand, twice in one
-   day. See `docs/RESUME.md`'s Traps section for exactly how each was
-   diagnosed. If this keeps recurring, migrating to a named tunnel stops being
-   optional.
-
-2. **CORS.** `APP_BASE_URL` in `.env` must contain the Vercel origin. It takes a
-   comma-separated list, so localhost can stay alongside it:
-
-   ```
-   APP_BASE_URL=https://lead-gen-dashboard-umber.vercel.app,http://localhost:3000
-   ```
-
-   Restart the API after changing it. `*` is not an option — CORS runs with
-   `credentials: true`, and a wildcard is illegal alongside credentials.
-
-## Trade-offs to accept
-
-- The workstation *is* the server: asleep, rebooted or offline means the
-  dashboard has no backend.
-- Home upload bandwidth gates response times.
-- **The API is reachable from the public internet.** The seeded
-  `admin@example.com` account and its password are documented in this public
-  repo; anyone who reads it can sign in. Change that password before treating
-  the deployment as anything other than a demo.
-
----
-
-# Option B — fully managed (API on Render)
-
-Kept for reference. Three services, two of which deploy to managed hosts and one
-of which cannot.
-
-| Service | Host | Why |
-|---|---|---|
-| `apps/web` | Vercel | Next.js; Vercel is the native target |
-| `apps/api` | Render (Docker) | Needs a **persistent process**: BullMQ workers hold the "wait 2 days" delayed jobs and `@nestjs/schedule` runs the per-filter extraction crons. On ephemeral serverless functions neither would ever fire |
-| `apps/ai-workers` | **Stays on your workstation** | The lead-finder shells out to a locally logged-in `claude` CLI. That is bound to your machine's subscription session and cannot be reproduced on a managed host |
-| Postgres | Supabase | Already cloud-hosted |
-| Redis | Render Key Value | Provisioned by `render.yaml` |
-
-Because the workers stay local, **scheduled lead extraction only runs while your
-workstation is running them**. Everything else — the dashboard, the API, the
-sequencer timers, webhooks — runs in the cloud independently.
-
----
-
-## 1. Push to GitHub
-
-Render deploys from a Git repository, so the repo needs a remote.
+`--max-old-space-size=1536` is **not enough** on this 2GB box — confirmed
+crashing at the same ~1552MB heap ceiling regardless of how the flag is
+passed. What works: bump to `2200` **and** stop `outly-ai-workers` first to
+free RAM headroom during the build (restart it after):
 
 ```bash
-git add -A
-git commit -m "Add deployment config"
-# create an EMPTY repo on github.com first (no README/.gitignore), then:
-git remote add origin https://github.com/<you>/<repo>.git
-git branch -M main
-git push -u origin main
+systemctl stop outly-ai-workers
+cd /opt/outly/app/apps/api
+sudo -u outly node --max-old-space-size=2200 /opt/outly/app/node_modules/.bin/nest build
+cd /opt/outly/app/apps/web && rm -rf .next
+sudo -u outly node --max-old-space-size=2200 /opt/outly/app/node_modules/.bin/next build
+systemctl start outly-api; sleep 3; systemctl start outly-web; sleep 2; systemctl start outly-ai-workers
 ```
 
-`.env` is gitignored and must stay that way — every secret is injected by the
-host, never committed.
+The `nest`/`next` binaries live in the **root-hoisted**
+`/opt/outly/app/node_modules/.bin/` — `apps/api/node_modules/.bin/nest`
+doesn't exist. A build can also get **silently OOM-killed with zero output**
+(clean-looking exit, but `dist/` missing files) if only `ai-workers` was
+stopped and `web` was still running — always verify
+`ls -la apps/api/dist/main.js` right after a build, with an explicit
+exit-code check, before restarting the service. If 2200 ever stops fitting
+as the codebase grows further, the next step is more swap, not a higher
+heap flag.
 
-## 2. Deploy the API to Render
+### Web build CWD trap
 
-1. Render Dashboard → **New** → **Blueprint** → select the repo. It reads
-   [`render.yaml`](../render.yaml) and creates the `leadgen-api` web service plus
-   the `leadgen-redis` Key Value instance.
-2. Render prompts for every var marked `sync: false`. At minimum:
+Always build web as
+`cd /opt/outly/app/apps/web && rm -rf .next && sudo -u outly node --max-old-space-size=2200 /opt/outly/app/node_modules/.bin/next build`
+— never pass a directory argument to `next build` from elsewhere. Running it
+from the repo root makes Tailwind's `content` globs resolve against the
+wrong working directory and ship almost-empty CSS (~7KB, no utility classes)
+with **no build failure**, only a skippable `warn` line. If a rebuild
+produces unchanged output after fixing the CWD, `rm -rf .next` first — the
+webpack cache will otherwise silently keep serving the broken build.
 
-   | Variable | Value |
-   |---|---|
-   | `DATABASE_URL` | Supabase **transaction** pooler, port 6543, with `?pgbouncer=true` |
-   | `DIRECT_URL` | Supabase **session** pooler, port 5432 (migrations only) |
-   | `APP_BASE_URL` | Your Vercel URL — fill in after step 3, then redeploy |
-   | `INTERNAL_SERVICE_TOKEN` | Same value as your local `.env` |
+Verify a web build actually worked by checking the shipped CSS directly, not
+just build-log success:
+`curl -s https://outly.euroshub.com/login | grep -o '/_next/static/css/[^"]*\.css'`
+then fetch that URL and confirm it's tens of KB, not ~7KB.
 
-   `REDIS_URL` is wired automatically. `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET`
-   are generated by Render. Integration keys (Gemini, ClickUp, Sheets, Gmail)
-   are optional — each client degrades to a logged no-op without them.
-
-   > The password in the Supabase URLs must stay **percent-encoded** (`@` → `%40`).
-
-   **Plans.** Both services default to `free` so a review deployment costs
-   nothing. Two consequences to know before trusting it with live outreach:
-
-   - A free **web service** spins down after 15 minutes idle and takes ~1
-     minute to wake, so the first dashboard load after a quiet spell hangs.
-   - A free **Key Value** instance does **not persist to disk**, and Render may
-     restart it at any time, wiping it. BullMQ keeps the "wait 2 days" delayed
-     jobs there, so a restart silently drops every scheduled follow-up — leads
-     stall at `EMAIL_1_SENT` with nothing to advance them and no error raised.
-
-   Move both to `starter` before running real sequences. It's a plan change in
-   the Render dashboard; no redeploy needed.
-
-3. **Run migrations yourself, from your machine**, before deploying anything
-   that adds one:
-
-   ```bash
-   npm run prisma:deploy --workspace=apps/api
-   ```
-
-   The blueprint deliberately has **no `preDeployCommand`**: Render offers
-   pre-deploy commands only on paid instance types, and a blueprint pairing one
-   with `plan: free` is rejected. This costs nothing to work around, because the
-   database is Supabase and is reachable from anywhere — the migration doesn't
-   need to run from inside Render at all.
-
-   On a paid instance you can automate it again by adding
-   `preDeployCommand: npm run prisma:deploy:ci --workspace=apps/api`, which also
-   buys you the safety property that a failed migration aborts the deploy and
-   leaves the previous version serving.
-
-4. Verify: `curl https://<your-api>.onrender.com/api/v1/health` →
-   `{"status":"ok","dependencies":{"database":"up","redis":"up"}}`.
-
-## 3. Deploy the dashboard to Vercel
+### Playwright (Upwork Proposal Writing / job fetching)
 
 ```bash
-vercel login
-vercel link           # from the repo root
-vercel --prod
+npx playwright install --with-deps chromium
 ```
 
-[`vercel.json`](../vercel.json) drives the build. It runs from the **repo root**,
-not `apps/web`, because the web app imports the `@leadgen/types` workspace
-package, which has to be compiled first.
+`--with-deps` matters on Linux (system libs Chromium needs). Adds real RAM
+usage **at request time** (a launched headless Chromium instance) on a box
+already tight at a 1536-2200MB build heap ceiling — the service launches one
+browser per request, closes it immediately, and serializes requests through
+an in-process queue specifically because of this. Don't turn that into a
+persistent/concurrent browser pool without checking real headroom first.
 
-Set one environment variable in the Vercel project (Settings → Environment
-Variables), for **all** environments:
+## Local development
 
-```
-NEXT_PUBLIC_API_BASE_URL = https://<your-api>.onrender.com/api/v1
-```
-
-> `NEXT_PUBLIC_*` values are inlined into the client bundle **at build time**.
-> Setting it after a deploy has no effect until you redeploy — the old value is
-> already baked into the shipped JavaScript. Include the `/api/v1` suffix.
-
-## 4. Close the CORS loop
-
-Go back to Render and set `APP_BASE_URL` to the Vercel production URL, then
-redeploy. It accepts a comma-separated list, so you can keep localhost too:
-
-```
-APP_BASE_URL=https://your-app.vercel.app,http://localhost:3000
-```
-
-Vercel mints a new hostname for every preview deployment, so those can't be
-listed ahead of time. To allow them, set `VERCEL_PREVIEW_ORIGIN_SUFFIX` to your
-team's `.vercel.app` suffix. Left unset, previews are blocked — which is the
-safe default, since CORS runs with `credentials: true` and `*` is not a legal
-origin alongside credentials.
-
-## 5. Point the local workers at the deployed API
-
-In your workstation `.env`:
-
-```
-API_BASE_URL=https://<your-api>.onrender.com/api/v1
-```
-
-Restart `apps/ai-workers`. Lead extraction now writes into the same database the
-deployed dashboard reads. Note the reverse direction does **not** work: the
-deployed API can't reach your workstation, so `AI_WORKERS_URL` stays local and
-API-initiated extraction (the "Run now" button, scheduled crons) will fail from
-the cloud unless you expose the workers through a tunnel such as `cloudflared`.
-
----
-
-## Gotchas already fixed here — don't reintroduce them
-
-Each of these was caught by building and running the real image locally, not by
-reading the config:
-
-1. **`dotenv-cli` in the Docker build.** `prisma:generate` is
-   `dotenv -e ../../.env -- prisma generate`. There is no repo-root `.env` in a
-   container, and dotenv-cli exits non-zero when its file is missing, so the
-   image build failed. The Dockerfile uses the `:ci` script variants, which read
-   the process environment directly.
-2. **Prisma engine vs. Alpine's OpenSSL.** `node:20-alpine` ships neither the
-   `openssl` package nor `libssl3`, so Prisma's probe failed, it silently fell
-   back to its `openssl-1.1.x` engine, and the container died at boot with
-   `Error loading shared library libssl.so.1.1`. Fixed by `apk add openssl` in
-   **both** stages plus `binaryTargets = ["native", "linux-musl-openssl-3.0.x"]`
-   in `schema.prisma`. The image built fine either way — it only failed at
-   runtime.
-3. **Binding to localhost.** Managed hosts inject `PORT` and route to the
-   container's external interface, so `main.ts` binds `0.0.0.0`. A default
-   localhost bind is unreachable and fails the platform health check.
-
-To re-verify the image before any deploy:
+**Prerequisites:** Node.js >= 20, npm >= 10; Python >= 3.11 (Windows: use
+the `py` launcher if `python`/`python3` resolve to the Microsoft Store stub
+— `py -3 -m venv .venv`); Redis reachable somewhere (a standalone container
+is simplest: `docker run -d --name leadgen-redis -p 6379:6379 redis`);
+Postgres — practice has been to point `DATABASE_URL`/`DIRECT_URL` at the
+same Supabase instance production uses rather than running Postgres
+locally. **No Anthropic API key needed** — the lead-finder shells out to a
+locally logged-in `claude` CLI instead of calling the Anthropic API
+directly, so it runs on an existing Claude Code subscription.
 
 ```bash
-docker build -f infra/docker/api.Dockerfile -t leadgen-api:test .
-docker run --rm -e DATABASE_URL=... -e DIRECT_URL=... -e REDIS_URL=... -p 4001:4000 leadgen-api:test
-curl http://localhost:4001/api/v1/health
+cp .env.example .env          # fill in real values (optional — see Demo mode)
+npm install
+npm run prisma:deploy --workspace=apps/api
+npm run prisma:seed --workspace=apps/api      # demo org, admin user, one niche filter
+npm run dev:api                # builds packages/types first
+npm run dev:web
+
+cd apps/ai-workers
+py -3 -m venv .venv && .venv\Scripts\activate        # macOS/Linux: python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --port 8000
+# Windows: don't use --reload, it hasn't reliably picked up code changes in practice.
 ```
 
-> `docker --env-file` does **not** strip surrounding quotes, so a quoted value in
-> `.env` arrives with the quotes attached and Prisma rejects the URL. That is a
-> local testing artifact only — Render sets variables directly.
+**Demo mode (no API keys needed):** every AI-worker piece that needs a
+credential it doesn't have falls back to a clearly-labeled demo path instead
+of failing — a fixed pool of synthetic candidates if the `claude` CLI isn't
+reachable, a syntactic-only email check without a NeverBounce key, a
+`[DEMO DRAFT]` template instead of a real AI draft where that path still
+applies. The full pipeline is exercisable end-to-end locally with zero
+external credentials beyond a logged-in `claude` CLI.
+
+**First `npm install` can take 15-30+ minutes with no console output** on a
+slow connection or with real-time antivirus scanning every extracted file —
+that's expected, not a hang; check CPU time is climbing rather than killing
+it.
+
+## Traps worth knowing regardless of where this runs
+
+**Claude CLI on Windows.** The prompt is piped on **stdin**, never passed as
+an argv element. `claude` resolves to `claude.CMD`, so `subprocess.run` goes
+through `cmd.exe`, whose parser stops at the first newline — a multi-line
+prompt silently drops every flag after it (including `--output-format
+json`), with no error, just unusable output.
+
+**`prisma migrate dev` can silently drop indexes it doesn't know about,**
+and migration folders using fabricated round-hour timestamps can sort
+before a real-timestamped new migration generated the same day, breaking a
+from-scratch replay even though the live DB (which replays by real applied
+order) looks fine. Always add `@@index`/`@@unique` for every hand-written
+index, run `--create-only` first to read the generated SQL, and verify with
+`prisma migrate status` after any manual migration-folder rename.
+
+**Windows process management:** use `Stop-Process -Id <pid> -Confirm:$false`,
+never `taskkill //F` — it has killed unrelated dev servers in this
+environment.
+
+**Supabase blips used to kill the API outright** — `$connect()` throwing in
+`onModuleInit` used to abort Nest's bootstrap and exit the process. Now
+retries with backoff instead.
