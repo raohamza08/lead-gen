@@ -64,21 +64,30 @@ const MAX_SKILLS_FOR_PAIRING = 12;
  *  lowered from an earlier 400 specifically by this incident. */
 const DESCRIPTION_TOKEN_CAP = 150;
 
-/** Real incident #2, 2026-12-14: even with TEXT_MINING_SAMPLE_CAP in place,
- *  ALL_TIME OOM'd again on this same 2GB box -- the marketplace sync job
- *  keeps accumulating rows with no retention window, so the *unbounded*
- *  `rows`/`prevRows` fetch below (no `take`, just a date filter that for
- *  ALL_TIME is epoch-to-now) now pulls tens of thousands of full
- *  title+description+skills rows into memory before any per-bucket cap
- *  gets a chance to apply -- the per-bucket cap bounds how much of that
- *  already-loaded set gets mined, not how much gets loaded. This crashed
- *  in a genuine restart loop (systemd restart counter climbed past 1500)
- *  because the daily cron's BullMQ job never completed, so every restart
- *  picked the same stalled job back up and reproduced the same OOM.
- *  Capping the query itself (newest-first, same ordering already relied on
- *  by the per-bucket cap) bounds peak memory regardless of how large the
- *  synced table grows. */
-const MAX_ROWS_PER_GENERATION = 40000;
+/** Real incident #2, 2026-12-14/15/16: even with TEXT_MINING_SAMPLE_CAP in
+ *  place, ALL_TIME OOM'd again -- THREE separate times -- on this same 2GB
+ *  box. A first patch capped the raw `rows`/`prevRows` fetch at 40,000,
+ *  which still crashed: 40k full title+description+skills rows, bucketed
+ *  into up to ~76 category/subcategory `BucketAgg`s (7 Maps each) ALL held
+ *  in memory simultaneously for the whole computation, was still enough to
+ *  exceed the heap. Raising the cap again would only buy time against a
+ *  table that gets bigger every hour forever (no retention window) --
+ *  capping *how much gets loaded* doesn't fix the shape of the bug, which
+ *  is doing DB-sized aggregation in Node instead of in Postgres.
+ *
+ *  Real fix, two parts (see generateForRange):
+ *  1. Every real aggregate (jobCount, avgApplicants, avgFixedBudget,
+ *     avgHourlyRate, oldest, previous-period jobCount) is now computed via
+ *     Prisma `groupBy` -- O(number of buckets), not O(row count), correct
+ *     for the FULL dataset regardless of how large it grows. This is the
+ *     same idiom already used elsewhere in this codebase (see
+ *     SendingQueueService.getDashboard).
+ *  2. The keyword/phrase/trigram/skill mining genuinely can't be done in
+ *     SQL, but doesn't need every bucket's sample resident at once --
+ *     each category/subcategory bucket gets its OWN bounded query
+ *     (TEXT_MINING_SAMPLE_CAP rows, newest-first), processed and finished
+ *     before the next bucket's query even runs. Peak memory is bounded by
+ *     ONE bucket's sample, never by total row count or total bucket count. */
 
 /** Part: keyword research history, 2026-12-08 -- bounds
  *  MarketJobsKeywordSnapshotHistory's growth per (org, rangeKey). At one
@@ -323,15 +332,6 @@ function newPrevBucket(): PrevBucket {
   return { jobCount: 0, words: new Map(), phrases: new Map(), skills: new Map() };
 }
 
-function bucketFor<T>(map: Map<string, T>, key: string, factory: () => T): T {
-  let b = map.get(key);
-  if (!b) {
-    b = factory();
-    map.set(key, b);
-  }
-  return b;
-}
-
 function accumulateRow(b: BucketAgg, r: FullRow): void {
   b.jobCount++;
   if (r.totalApplicants != null) {
@@ -498,53 +498,156 @@ export class MarketJobsKeywordSnapshotService {
     const prevTo = from;
     const windowDays = Math.max(spanMs / DAY_MS, 1);
 
-    const [rows, prevRows] = await Promise.all([
-      this.prisma.upworkMarketJobPosting.findMany({
-        where: { orgId, publishedDateTime: { gte: from, lte: to } },
-        // Newest-first (Part: 2026-12-08 OOM fix) -- accumulateRow's
-        // per-bucket TEXT_MINING_SAMPLE_CAP relies on "first N encountered"
-        // meaning the N most recently published postings in that bucket,
-        // not an arbitrary mix.
-        orderBy: { publishedDateTime: "desc" },
-        take: MAX_ROWS_PER_GENERATION,
-        select: {
-          title: true,
-          description: true,
-          skills: true,
-          category: true,
-          subcategory: true,
-          totalApplicants: true,
-          pricingType: true,
-          fixedAmountValue: true,
-          hourlyBudgetMinValue: true,
-          hourlyBudgetMaxValue: true,
-          publishedDateTime: true,
-        },
-      }) as Promise<FullRow[]>,
-      // Lighter select -- only enough to build the trend baseline, not a
-      // second full enrichment pass.
-      this.prisma.upworkMarketJobPosting.findMany({
-        where: { orgId, publishedDateTime: { gte: prevFrom, lt: prevTo } },
-        orderBy: { publishedDateTime: "desc" },
-        take: MAX_ROWS_PER_GENERATION,
-        select: { title: true, skills: true, category: true, subcategory: true },
+    // Part 1 -- real aggregate stats, DB-side, over the FULL dataset (not a
+    // capped sample). See this file's top-of-file incident docblock for why.
+    const [totalJobCount, catStats, subStats, prevCatStats, prevSubStats] = await Promise.all([
+      this.prisma.upworkMarketJobPosting.count({ where: { orgId, publishedDateTime: { gte: from, lte: to } } }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["category"],
+        where: { orgId, category: { not: null }, publishedDateTime: { gte: from, lte: to } },
+        _count: { _all: true },
+        _avg: { totalApplicants: true, fixedAmountValue: true, hourlyBudgetMinValue: true, hourlyBudgetMaxValue: true },
+        _min: { publishedDateTime: true },
+      }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["category", "subcategory"],
+        where: { orgId, category: { not: null }, subcategory: { not: null }, publishedDateTime: { gte: from, lte: to } },
+        _count: { _all: true },
+        _avg: { totalApplicants: true, fixedAmountValue: true, hourlyBudgetMinValue: true, hourlyBudgetMaxValue: true },
+        _min: { publishedDateTime: true },
+      }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["category"],
+        where: { orgId, category: { not: null }, publishedDateTime: { gte: prevFrom, lt: prevTo } },
+        _count: { _all: true },
+      }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["category", "subcategory"],
+        where: { orgId, category: { not: null }, subcategory: { not: null }, publishedDateTime: { gte: prevFrom, lt: prevTo } },
+        _count: { _all: true },
       }),
     ]);
 
+    interface RealStats {
+      jobCount: number;
+      avgApplicants: number | null;
+      avgFixedBudget: number | null;
+      avgHourlyRate: number | null;
+      oldest: Date | null;
+      prevJobCount: number;
+    }
+    // Mathematically identical to averaging each row's own (min+max)/2 --
+    // average is linear, so avg((min_i+max_i)/2) == (avg(min_i)+avg(max_i))/2.
+    const avgHourly = (min: number | null, max: number | null): number | null =>
+      min != null && max != null ? Math.round(((min + max) / 2) * 10) / 10 : null;
+
+    const catReal = new Map<string, RealStats>();
+    for (const row of catStats) {
+      if (!row.category) continue;
+      catReal.set(row.category, {
+        jobCount: row._count._all,
+        avgApplicants: row._avg.totalApplicants != null ? Math.round(row._avg.totalApplicants * 10) / 10 : null,
+        avgFixedBudget: row._avg.fixedAmountValue != null ? Math.round(row._avg.fixedAmountValue) : null,
+        avgHourlyRate: avgHourly(row._avg.hourlyBudgetMinValue, row._avg.hourlyBudgetMaxValue),
+        oldest: row._min.publishedDateTime,
+        prevJobCount: 0,
+      });
+    }
+    for (const row of prevCatStats) {
+      if (!row.category) continue;
+      const existing = catReal.get(row.category);
+      if (existing) existing.prevJobCount = row._count._all;
+    }
+
+    const subReal = new Map<string, RealStats>();
+    for (const row of subStats) {
+      if (!row.category || !row.subcategory) continue;
+      subReal.set(`${row.category}::${row.subcategory}`, {
+        jobCount: row._count._all,
+        avgApplicants: row._avg.totalApplicants != null ? Math.round(row._avg.totalApplicants * 10) / 10 : null,
+        avgFixedBudget: row._avg.fixedAmountValue != null ? Math.round(row._avg.fixedAmountValue) : null,
+        avgHourlyRate: avgHourly(row._avg.hourlyBudgetMinValue, row._avg.hourlyBudgetMaxValue),
+        oldest: row._min.publishedDateTime,
+        prevJobCount: 0,
+      });
+    }
+    for (const row of prevSubStats) {
+      if (!row.category || !row.subcategory) continue;
+      const existing = subReal.get(`${row.category}::${row.subcategory}`);
+      if (existing) existing.prevJobCount = row._count._all;
+    }
+
+    // Part 2 -- bounded, ONE BUCKET AT A TIME text mining. Each bucket's
+    // rows are fetched, mined, and released before the next bucket's query
+    // even runs -- peak memory is bounded by TEXT_MINING_SAMPLE_CAP rows,
+    // never by the number of buckets or the table's total size.
+    const fullRowSelect = {
+      title: true,
+      description: true,
+      skills: true,
+      category: true,
+      subcategory: true,
+      totalApplicants: true,
+      pricingType: true,
+      fixedAmountValue: true,
+      hourlyBudgetMinValue: true,
+      hourlyBudgetMaxValue: true,
+      publishedDateTime: true,
+    } as const;
+    const lightRowSelect = { title: true, skills: true, category: true, subcategory: true } as const;
+
     const catAgg = new Map<string, BucketAgg>();
+    for (const category of catReal.keys()) {
+      const bucketRows = (await this.prisma.upworkMarketJobPosting.findMany({
+        where: { orgId, category, publishedDateTime: { gte: from, lte: to } },
+        orderBy: { publishedDateTime: "desc" },
+        take: TEXT_MINING_SAMPLE_CAP,
+        select: fullRowSelect,
+      })) as FullRow[];
+      const agg = newBucketAgg();
+      for (const r of bucketRows) accumulateRow(agg, r);
+      catAgg.set(category, agg);
+    }
+
     const subAgg = new Map<string, BucketAgg>();
-    for (const r of rows) {
-      if (!r.category) continue;
-      accumulateRow(bucketFor(catAgg, r.category, newBucketAgg), r);
-      if (r.subcategory) accumulateRow(bucketFor(subAgg, `${r.category}::${r.subcategory}`, newBucketAgg), r);
+    for (const key of subReal.keys()) {
+      const [category, subcategory] = key.split("::");
+      const bucketRows = (await this.prisma.upworkMarketJobPosting.findMany({
+        where: { orgId, category, subcategory, publishedDateTime: { gte: from, lte: to } },
+        orderBy: { publishedDateTime: "desc" },
+        take: TEXT_MINING_SAMPLE_CAP,
+        select: fullRowSelect,
+      })) as FullRow[];
+      const agg = newBucketAgg();
+      for (const r of bucketRows) accumulateRow(agg, r);
+      subAgg.set(key, agg);
     }
 
     const prevCat = new Map<string, PrevBucket>();
+    for (const category of catReal.keys()) {
+      const bucketRows = await this.prisma.upworkMarketJobPosting.findMany({
+        where: { orgId, category, publishedDateTime: { gte: prevFrom, lt: prevTo } },
+        orderBy: { publishedDateTime: "desc" },
+        take: TEXT_MINING_SAMPLE_CAP,
+        select: lightRowSelect,
+      });
+      const prev = newPrevBucket();
+      for (const r of bucketRows) accumulatePrev(prev, r);
+      prevCat.set(category, prev);
+    }
+
     const prevSub = new Map<string, PrevBucket>();
-    for (const r of prevRows) {
-      if (!r.category) continue;
-      accumulatePrev(bucketFor(prevCat, r.category, newPrevBucket), r);
-      if (r.subcategory) accumulatePrev(bucketFor(prevSub, `${r.category}::${r.subcategory}`, newPrevBucket), r);
+    for (const key of subReal.keys()) {
+      const [category, subcategory] = key.split("::");
+      const bucketRows = await this.prisma.upworkMarketJobPosting.findMany({
+        where: { orgId, category, subcategory, publishedDateTime: { gte: prevFrom, lt: prevTo } },
+        orderBy: { publishedDateTime: "desc" },
+        take: TEXT_MINING_SAMPLE_CAP,
+        select: lightRowSelect,
+      });
+      const prev = newPrevBucket();
+      for (const r of bucketRows) accumulatePrev(prev, r);
+      prevSub.set(key, prev);
     }
 
     const buildResult = (
@@ -552,9 +655,9 @@ export class MarketJobsKeywordSnapshotService {
       categorySlug: string,
       subcategorySlug: string | null,
       agg: BucketAgg,
+      real: RealStats,
       prev: PrevBucket | undefined,
     ) => {
-      const prevJobCount = prev?.jobCount ?? 0;
       const titlePhrases = topAcc(agg.titlePhraseAcc, prev?.phrases ?? new Map(), 15);
       const skillsList: SkillStat[] = topAcc(agg.skillAcc, prev?.skills ?? new Map(), 20).map((s) => {
         const acc = agg.skillAcc.get(s.label)!;
@@ -586,14 +689,14 @@ export class MarketJobsKeywordSnapshotService {
         subcategorySlug,
         subcategoryLabel: subcategorySlug ? humanizeCategorySlug(subcategorySlug) : null,
         label: subcategorySlug ? humanizeCategorySlug(subcategorySlug) : humanizeCategorySlug(categorySlug),
-        jobCount: agg.jobCount,
-        previousJobCount: prevJobCount,
-        jobCountChangePct: prevJobCount > 0 ? Math.round(((agg.jobCount - prevJobCount) / prevJobCount) * 1000) / 10 : null,
-        avgJobsPostedPerDay: Math.round((agg.jobCount / windowDays) * 100) / 100,
-        avgApplicants: agg.applicantN ? Math.round((agg.applicantSum / agg.applicantN) * 10) / 10 : null,
-        avgFixedBudget: agg.fixedN ? Math.round(agg.fixedSum / agg.fixedN) : null,
-        avgHourlyRate: agg.hourlyN ? Math.round((agg.hourlySum / agg.hourlyN) * 10) / 10 : null,
-        oldestPostingCovered: agg.oldest,
+        jobCount: real.jobCount,
+        previousJobCount: real.prevJobCount,
+        jobCountChangePct: real.prevJobCount > 0 ? Math.round(((real.jobCount - real.prevJobCount) / real.prevJobCount) * 1000) / 10 : null,
+        avgJobsPostedPerDay: Math.round((real.jobCount / windowDays) * 100) / 100,
+        avgApplicants: real.avgApplicants,
+        avgFixedBudget: real.avgFixedBudget,
+        avgHourlyRate: real.avgHourlyRate,
+        oldestPostingCovered: real.oldest,
         suggestedTitle: buildSuggestedTitle(titleTrigrams, titlePhrases, skillsList),
         boostingKeywords: pickBoostingKeywords(titlePhrases, skillsList),
         titleKeywords: topAcc(agg.titleWordAcc, prev?.words ?? new Map(), 20),
@@ -609,7 +712,8 @@ export class MarketJobsKeywordSnapshotService {
     const subResultsByCategory = new Map<string, ReturnType<typeof buildResult>[]>();
     for (const [key, agg] of subAgg) {
       const [categorySlug, subcategorySlug] = key.split("::");
-      const result = buildResult(key, categorySlug, subcategorySlug, agg, prevSub.get(key));
+      const real = subReal.get(key)!;
+      const result = buildResult(key, categorySlug, subcategorySlug, agg, real, prevSub.get(key));
       const list = subResultsByCategory.get(categorySlug) ?? [];
       list.push(result);
       subResultsByCategory.set(categorySlug, list);
@@ -617,9 +721,10 @@ export class MarketJobsKeywordSnapshotService {
 
     const categories = [...catAgg.entries()]
       .map(([categorySlug, agg]) => {
+        const real = catReal.get(categorySlug)!;
         const subs = (subResultsByCategory.get(categorySlug) ?? []).sort((a, b) => b.jobCount - a.jobCount);
         return {
-          ...buildResult(categorySlug, categorySlug, null, agg, prevCat.get(categorySlug)),
+          ...buildResult(categorySlug, categorySlug, null, agg, real, prevCat.get(categorySlug)),
           subcategories: subs,
           // Always populated when this category has any subcategory with
           // real data -- independent of the market-wide competition median
@@ -701,7 +806,9 @@ export class MarketJobsKeywordSnapshotService {
       rangeFrom: from,
       rangeTo: to,
       generatedAt: new Date(),
-      totalJobCount: rows.length,
+      // True total via count() over the full range, not a capped sample --
+      // Part: OOM incident #2/#3 fix, see this file's top-of-file docblock.
+      totalJobCount,
       categoryCount: categories.length,
       subcategoryCount: allSubcategoryResults.length,
       topCategoryOpportunities,
@@ -714,10 +821,10 @@ export class MarketJobsKeywordSnapshotService {
       create: { orgId, rangeKey, rangeFrom: from, rangeTo: to, data: data as unknown as Prisma.InputJsonValue },
       update: { rangeFrom: from, rangeTo: to, generatedAt: new Date(), data: data as unknown as Prisma.InputJsonValue },
     });
-    await this.recordHistory(orgId, rangeKey, from, to, rows.length, categories.length, allSubcategoryResults.length, data);
+    await this.recordHistory(orgId, rangeKey, from, to, totalJobCount, categories.length, allSubcategoryResults.length, data);
 
     this.logger.log(
-      `Keyword snapshot generated for org ${orgId}, range ${rangeKey}: ${categories.length} categories, ${allSubcategoryResults.length} subcategories, ${rows.length} jobs.`,
+      `Keyword snapshot generated for org ${orgId}, range ${rangeKey}: ${categories.length} categories, ${allSubcategoryResults.length} subcategories, ${totalJobCount} jobs.`,
     );
     return data;
   }

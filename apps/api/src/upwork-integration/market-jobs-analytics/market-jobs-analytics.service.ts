@@ -19,13 +19,18 @@ export interface MarketJobsAnalyticsQuery {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** Same OOM incident as MarketJobsKeywordSnapshotService (2026-12-14,
- *  restart loop past 1500 on this 2GB box): getOverview's raw-row fetch had
- *  no `take`, so a wide range (ALL_TIME, or LAST_QUARTER once the synced
- *  table outgrows it) loads every matching row into memory with no bound.
- *  Capped at the same 40k ceiling, newest-first, so this stays safe
- *  regardless of how large the hourly sync grows the table. */
-const MAX_ROWS_FOR_OVERVIEW = 40000;
+/** Real fix, 2026-12-16 (supersedes the MAX_ROWS_FOR_OVERVIEW cap this
+ *  replaced): getOverview previously loaded up to 40,000 raw rows and
+ *  built 9 JS-side Maps over them -- the same shape of bug that OOM-
+ *  crashed MarketJobsKeywordSnapshotService in a restart loop THREE
+ *  times, just with a lighter per-row payload (no title/description) that
+ *  happened to buy more headroom. A bigger cap only delays the day this
+ *  table (synced hourly, no retention window) outgrows it again. Every
+ *  breakdown below is now computed DB-side (Prisma `groupBy` where
+ *  possible, parameterized `$queryRaw` for date-trunc/EXTRACT/unnest work
+ *  `groupBy` can't express) -- memory cost is O(number of distinct
+ *  buckets), not O(row count), correct regardless of how large the synced
+ *  table grows. No row is ever fetched into Node for this endpoint. */
 
 function isoWeekKey(d: Date): string {
   // ISO week number -- Thursday of the week decides which ISO year it
@@ -70,94 +75,129 @@ export class MarketJobsAnalyticsService {
 
   async getOverview(orgId: string, query: MarketJobsAnalyticsQuery) {
     const { from, to } = resolveMarketJobsRange(query.range ?? "LAST_QUARTER", new Date(), query.from, query.to);
+    const windowWhere = { orgId, publishedDateTime: { gte: from, lte: to } } as const;
 
-    const rows = await this.prisma.upworkMarketJobPosting.findMany({
-      where: { orgId, publishedDateTime: { gte: from, lte: to } },
-      orderBy: { publishedDateTime: "desc" },
-      take: MAX_ROWS_FOR_OVERVIEW,
-      select: {
-        category: true,
-        subcategory: true,
-        skills: true,
-        experienceLevel: true,
-        pricingType: true,
-        totalApplicants: true,
-        clientCountry: true,
-        enterprise: true,
-        publishedDateTime: true,
-      },
-    });
+    const [
+      totalPostingsInWindow,
+      totalPostingsAllTime,
+      enterpriseCount,
+      applicantAgg,
+      categoryGroups,
+      subcategoryGroups,
+      experienceGroups,
+      pricingTypeGroups,
+      clientCountryGroups,
+      weekRows,
+      monthRows,
+      hourRows,
+      weekdayRows,
+      skillRows,
+    ] = await Promise.all([
+      this.prisma.upworkMarketJobPosting.count({ where: windowWhere }),
+      this.prisma.upworkMarketJobPosting.count({ where: { orgId } }),
+      this.prisma.upworkMarketJobPosting.count({ where: { ...windowWhere, enterprise: true } }),
+      this.prisma.upworkMarketJobPosting.aggregate({ where: windowWhere, _avg: { totalApplicants: true } }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["category"],
+        where: { ...windowWhere, category: { not: null } },
+        _count: { _all: true },
+      }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["subcategory"],
+        where: { ...windowWhere, subcategory: { not: null } },
+        _count: { _all: true },
+      }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["experienceLevel"],
+        where: { ...windowWhere, experienceLevel: { not: null } },
+        _count: { _all: true },
+      }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["pricingType"],
+        where: windowWhere,
+        _count: { _all: true },
+      }),
+      this.prisma.upworkMarketJobPosting.groupBy({
+        by: ["clientCountry"],
+        where: { ...windowWhere, clientCountry: { not: null } },
+        _count: { _all: true },
+      }),
+      this.prisma.$queryRaw<{ week: Date; count: number }[]>`
+        SELECT date_trunc('week', published_date_time) AS week, COUNT(*)::int AS count
+        FROM upwork_market_job_postings
+        WHERE org_id = ${orgId} AND published_date_time >= ${from} AND published_date_time <= ${to}
+        GROUP BY 1
+      `,
+      this.prisma.$queryRaw<{ month: Date; count: number }[]>`
+        SELECT date_trunc('month', published_date_time) AS month, COUNT(*)::int AS count
+        FROM upwork_market_job_postings
+        WHERE org_id = ${orgId} AND published_date_time >= ${from} AND published_date_time <= ${to}
+        GROUP BY 1
+      `,
+      this.prisma.$queryRaw<{ hour: number; count: number }[]>`
+        SELECT EXTRACT(HOUR FROM published_date_time)::int AS hour, COUNT(*)::int AS count
+        FROM upwork_market_job_postings
+        WHERE org_id = ${orgId} AND published_date_time >= ${from} AND published_date_time <= ${to}
+        GROUP BY 1
+      `,
+      this.prisma.$queryRaw<{ dow: number; count: number }[]>`
+        SELECT EXTRACT(DOW FROM published_date_time)::int AS dow, COUNT(*)::int AS count
+        FROM upwork_market_job_postings
+        WHERE org_id = ${orgId} AND published_date_time >= ${from} AND published_date_time <= ${to}
+        GROUP BY 1
+      `,
+      this.prisma.$queryRaw<{ skill: string; count: number }[]>`
+        SELECT skill, COUNT(*)::int AS count
+        FROM upwork_market_job_postings, unnest(skills) AS skill
+        WHERE org_id = ${orgId} AND published_date_time >= ${from} AND published_date_time <= ${to}
+        GROUP BY skill
+        ORDER BY count DESC
+        LIMIT 25
+      `,
+    ]);
 
-    const totalCount = await this.prisma.upworkMarketJobPosting.count({ where: { orgId } });
+    const hourlyCount = pricingTypeGroups.find((g) => g.pricingType === "HOURLY")?._count._all ?? 0;
+    const fixedCount = totalPostingsInWindow - hourlyCount;
 
-    const byWeek = new Map<string, number>();
-    const byMonth = new Map<string, number>();
+    const topN = (entries: { label: string; count: number }[], n: number) =>
+      [...entries].sort((a, b) => b.count - a.count).slice(0, n);
+
+    // byWeek/byMonth: SQL groups by the truncated timestamp; the existing
+    // isoWeekKey/monthKey JS helpers turn each into the exact same
+    // "YYYY-Www" / "YYYY-MM" label the frontend has always received, then
+    // re-merged (date_trunc output is already one row per distinct
+    // week/month, so this is a 1:1 relabel, not a re-aggregation).
+    const byWeekMap = new Map<string, number>();
+    for (const row of weekRows) byWeekMap.set(isoWeekKey(row.week), (byWeekMap.get(isoWeekKey(row.week)) ?? 0) + row.count);
+    const byMonthMap = new Map<string, number>();
+    for (const row of monthRows) byMonthMap.set(monthKey(row.month), (byMonthMap.get(monthKey(row.month)) ?? 0) + row.count);
+
     const byHour = new Array(24).fill(0) as number[];
+    for (const row of hourRows) byHour[row.hour] = row.count;
     const byWeekday = new Array(7).fill(0) as number[];
-    const byCategory = new Map<string, number>();
-    const bySubcategory = new Map<string, number>();
-    const bySkill = new Map<string, number>();
-    const byExperience = new Map<string, number>();
-    const byPricingType = new Map<string, number>();
-    const byClientCountry = new Map<string, number>();
-    let hourlyCount = 0;
-    let fixedCount = 0;
-    let applicantSum = 0;
-    let applicantCount = 0;
-    let enterpriseCount = 0;
-
-    for (const r of rows) {
-      const d = r.publishedDateTime;
-      const week = isoWeekKey(d);
-      const month = monthKey(d);
-      byWeek.set(week, (byWeek.get(week) ?? 0) + 1);
-      byMonth.set(month, (byMonth.get(month) ?? 0) + 1);
-      byHour[d.getUTCHours()]++;
-      byWeekday[d.getUTCDay()]++;
-
-      if (r.category) byCategory.set(r.category, (byCategory.get(r.category) ?? 0) + 1);
-      if (r.subcategory) bySubcategory.set(r.subcategory, (bySubcategory.get(r.subcategory) ?? 0) + 1);
-      for (const skill of r.skills) bySkill.set(skill, (bySkill.get(skill) ?? 0) + 1);
-      if (r.experienceLevel) byExperience.set(r.experienceLevel, (byExperience.get(r.experienceLevel) ?? 0) + 1);
-      byPricingType.set(r.pricingType, (byPricingType.get(r.pricingType) ?? 0) + 1);
-      if (r.clientCountry) byClientCountry.set(r.clientCountry, (byClientCountry.get(r.clientCountry) ?? 0) + 1);
-
-      if (r.pricingType === "HOURLY") hourlyCount++;
-      else fixedCount++;
-      if (r.totalApplicants != null) {
-        applicantSum += r.totalApplicants;
-        applicantCount++;
-      }
-      if (r.enterprise) enterpriseCount++;
-    }
-
-    const topN = (map: Map<string, number>, n: number) =>
-      [...map.entries()]
-        .sort(([, a], [, b]) => b - a)
-        .slice(0, n)
-        .map(([label, count]) => ({ label, count }));
+    for (const row of weekdayRows) byWeekday[row.dow] = row.count;
 
     return {
       rangeFrom: from,
       rangeTo: to,
-      totalPostingsInWindow: rows.length,
-      totalPostingsAllTime: totalCount,
+      totalPostingsInWindow,
+      totalPostingsAllTime,
       hourlyCount,
       fixedCount,
-      avgApplicants: applicantCount ? Math.round((applicantSum / applicantCount) * 10) / 10 : null,
+      avgApplicants: applicantAgg._avg.totalApplicants != null ? Math.round(applicantAgg._avg.totalApplicants * 10) / 10 : null,
       enterpriseCount,
 
-      byWeek: [...byWeek.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([week, count]) => ({ week, count })),
-      byMonth: [...byMonth.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([month, count]) => ({ month, count })),
+      byWeek: [...byWeekMap.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([week, count]) => ({ week, count })),
+      byMonth: [...byMonthMap.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([month, count]) => ({ month, count })),
       byHourUtc: byHour.map((count, hour) => ({ hour, count })),
       byWeekday: byWeekday.map((count, i) => ({ weekday: WEEKDAY_LABELS[i], count })),
 
-      topCategories: topN(byCategory, 15),
-      topSubcategories: topN(bySubcategory, 15),
-      topSkills: topN(bySkill, 25),
-      byExperienceLevel: topN(byExperience, 10),
-      byPricingType: topN(byPricingType, 2),
-      topClientCountries: topN(byClientCountry, 15),
+      topCategories: topN(categoryGroups.map((g) => ({ label: g.category as string, count: g._count._all })), 15),
+      topSubcategories: topN(subcategoryGroups.map((g) => ({ label: g.subcategory as string, count: g._count._all })), 15),
+      topSkills: skillRows.map((r) => ({ label: r.skill, count: r.count })),
+      byExperienceLevel: topN(experienceGroups.map((g) => ({ label: g.experienceLevel as string, count: g._count._all })), 10),
+      byPricingType: topN(pricingTypeGroups.map((g) => ({ label: g.pricingType, count: g._count._all })), 2),
+      topClientCountries: topN(clientCountryGroups.map((g) => ({ label: g.clientCountry as string, count: g._count._all })), 15),
     };
   }
 
